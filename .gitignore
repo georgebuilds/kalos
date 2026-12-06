@@ -8,3 +8,4 @@ coverage/
 kalos.pem
 data/
 .claude/settings.local.json
+orca.yaml
