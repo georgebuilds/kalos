@@ -14,7 +14,9 @@
     "format": "prettier --write \"packages/*/src/**/*.ts\"",
     "format:check": "prettier --check \"packages/*/src/**/*.ts\"",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "tree:bootstrap": "node scripts/worktree.mjs bootstrap",
+    "tree:teardown": "node scripts/worktree.mjs teardown"
   },
   "engines": {
     "node": ">=22"

@@ -238,3 +238,10 @@ Run `npm test` (vitest) from the repo root. Highlights:
 - `packages/orchestrator/src/routes/*.test.ts` — Hono routers with stubbed db / worker
 - `packages/agent/src/git.test.ts` — real `git` against a tmp dir
 - `packages/agent/src/runtime.test.ts` — toolchain detection
+
+## Git worktrees
+
+Spin up or clean a linked git worktree from the repository root:
+
+- `npm run tree:bootstrap` — hydrates `node_modules` (cloning from the primary checkout when `package-lock.json` matches and workspace links + `better-sqlite3` verify cleanly, otherwise running `npm ci --prefer-offline --no-audit --no-fund` against the shared npm cache). Safe to re-run; skips reinstall when already hydrated for the current lockfile and Node ABI.
+- `npm run tree:teardown` — removes worktree-local `node_modules/`, `coverage/`, `dist/`, `*.tsbuildinfo`, and SQLite `*.db*` files while preserving shared npm caches and `.env` / `kalos.pem`.
