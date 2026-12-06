@@ -395,8 +395,7 @@ const repoSettingsStmts = {
 
 export function getRepoSettings(repo: string): RepoSettings | null {
   const row = repoSettingsStmts.get.get(repo) as
-    | { repo: string; model_id: string | null }
-    | undefined
+    { repo: string; model_id: string | null } | undefined
   if (!row) return null
   return { repo: row.repo, modelId: row.model_id ?? null }
 }
