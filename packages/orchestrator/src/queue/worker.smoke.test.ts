@@ -29,7 +29,11 @@ const { stubExecutor } = vi.hoisted(() => {
     exitCode: 0,
     stdout: 'PR_URL=https://github.com/owner/repo/pull/123',
     stderr: '',
-    logLines: ['[stub] starting', '[stub] working', '[stub] PR_URL=https://github.com/owner/repo/pull/123'],
+    logLines: [
+      '[stub] starting',
+      '[stub] working',
+      '[stub] PR_URL=https://github.com/owner/repo/pull/123',
+    ],
   }
 
   const stub = {
@@ -77,7 +81,9 @@ async function waitForStatus(id: string, target: string, timeoutMs = 3000): Prom
     if (getTask(id)?.status === target) return
     await new Promise((r) => setTimeout(r, 10))
   }
-  throw new Error(`Task ${id} did not reach status=${target} within ${timeoutMs}ms (current=${getTask(id)?.status})`)
+  throw new Error(
+    `Task ${id} did not reach status=${target} within ${timeoutMs}ms (current=${getTask(id)?.status})`,
+  )
 }
 
 describe('worker smoke — happy path', () => {
@@ -89,7 +95,12 @@ describe('worker smoke — happy path', () => {
       logLines: ['[stub] PR_URL=https://github.com/owner/repo/pull/42'],
     })
 
-    insertTask({ id: 'smoke-happy', repo: 'owner/repo', baseBranch: 'main', description: 'do thing' })
+    insertTask({
+      id: 'smoke-happy',
+      repo: 'owner/repo',
+      baseBranch: 'main',
+      description: 'do thing',
+    })
     startWorker()
 
     await waitForStatus('smoke-happy', 'completed')
@@ -126,7 +137,12 @@ describe('worker smoke — failure path', () => {
 
 describe('worker smoke — cancellation', () => {
   test('cancelling a pending task marks it cancelled without dispatching', async () => {
-    insertTask({ id: 'smoke-cancel-pending', repo: 'owner/repo', baseBranch: 'main', description: 'pending' })
+    insertTask({
+      id: 'smoke-cancel-pending',
+      repo: 'owner/repo',
+      baseBranch: 'main',
+      description: 'pending',
+    })
     // Worker not started → task stays pending. Cancel should mark it cancelled
     // immediately without ever dispatching.
     const ok = await cancelTask('smoke-cancel-pending')
@@ -147,7 +163,12 @@ describe('worker smoke — cancellation', () => {
       stderr: '',
       logLines: [],
     })
-    insertTask({ id: 'smoke-cancel-done', repo: 'owner/repo', baseBranch: 'main', description: 'do' })
+    insertTask({
+      id: 'smoke-cancel-done',
+      repo: 'owner/repo',
+      baseBranch: 'main',
+      description: 'do',
+    })
     startWorker()
     await waitForStatus('smoke-cancel-done', 'completed')
     const ok = await cancelTask('smoke-cancel-done')

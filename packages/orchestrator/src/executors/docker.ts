@@ -91,9 +91,7 @@ export class DockerExecutor implements Executor {
       }
 
       const fetchAt = Math.floor(Date.now() / 1000)
-      const logs = await withRetry(() =>
-        docker.getContainerLogs(exec.containerId, lastLogFetch),
-      )
+      const logs = await withRetry(() => docker.getContainerLogs(exec.containerId, lastLogFetch))
       if (logs.trim().length > 0) {
         const newLines = logs.split('\n').filter((l) => l.trim().length > 0)
         exec.allLines.push(...newLines)

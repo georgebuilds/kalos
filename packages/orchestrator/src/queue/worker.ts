@@ -92,7 +92,6 @@ export async function monitorTask(task: Task, executionId: string): Promise<void
       .join('\n')
     updateTask(task.id, { status: 'failed', error: tail, completedAt: ts })
   }
-
 }
 
 async function streamLogs(taskId: string, executionId: string): Promise<void> {
@@ -237,8 +236,5 @@ export async function stopWorker(): Promise<void> {
 
   // Wait for all monitoring promises to settle, with a hard cap.
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, config.shutdownTimeoutMs))
-  await Promise.race([
-    Promise.allSettled([...inFlight.values()].map((e) => e.promise)),
-    timeout,
-  ])
+  await Promise.race([Promise.allSettled([...inFlight.values()].map((e) => e.promise)), timeout])
 }

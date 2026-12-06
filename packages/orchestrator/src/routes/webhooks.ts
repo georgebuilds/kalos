@@ -50,13 +50,15 @@ function isPullRequestPayload(payload: Record<string, unknown>): payload is Pull
     typeof payload.number !== 'number' ||
     pr === null ||
     typeof pr !== 'object'
-  ) return false
+  )
+    return false
   const prObj = pr as Record<string, unknown>
   if (
     typeof prObj.title !== 'string' ||
     typeof prObj.diff_url !== 'string' ||
     typeof prObj.html_url !== 'string'
-  ) return false
+  )
+    return false
   const head = prObj.head
   if (head === null || typeof head !== 'object') return false
   const headObj = head as Record<string, unknown>
@@ -66,7 +68,8 @@ function isPullRequestPayload(payload: Record<string, unknown>): payload is Pull
     typeof repo !== 'object' ||
     typeof (repo as Record<string, unknown>).full_name !== 'string' ||
     !((repo as Record<string, unknown>).full_name as string).includes('/')
-  ) return false
+  )
+    return false
   return true
 }
 
@@ -141,9 +144,11 @@ webhooksRouter.post('/github', async (c) => {
     const branch = cr.check_suite.head_branch
     if (!branch.startsWith('kalos/task-')) return c.json({ ok: true })
 
-    queueCiFixIfEligible({ branch, checkRun: cr, repo: repository.full_name }).catch((err: Error) => {
-      console.error('[webhook] ci-fix dispatch failed:', err.message)
-    })
+    queueCiFixIfEligible({ branch, checkRun: cr, repo: repository.full_name }).catch(
+      (err: Error) => {
+        console.error('[webhook] ci-fix dispatch failed:', err.message)
+      },
+    )
   }
 
   return c.json({ ok: true })

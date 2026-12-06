@@ -98,4 +98,3 @@ export async function reconcileOnStartup(): Promise<void> {
     `[reconcile] found ${running.length} orphaned tasks — ${recovered} recovered, ${failed} failed`,
   )
 }
-

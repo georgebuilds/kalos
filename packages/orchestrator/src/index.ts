@@ -47,9 +47,7 @@ if (config.executor === 'process' && !isMiseAvailable()) {
     '[orchestrator] mise is not on PATH — toolchain pinning is disabled. ' +
       'Tests will run against whatever node/bun/go/php is already installed.',
   )
-  console.warn(
-    '[orchestrator] Install with: curl https://mise.run | sh   (https://mise.jdx.dev)',
-  )
+  console.warn('[orchestrator] Install with: curl https://mise.run | sh   (https://mise.jdx.dev)')
 }
 
 try {

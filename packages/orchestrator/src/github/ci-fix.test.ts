@@ -41,7 +41,11 @@ const BASE_CHECK_RUN = {
   name: 'CI / test',
   conclusion: 'failure' as string | null,
   html_url: 'https://github.com/owner/repo/actions/runs/1',
-  output: { title: null as string | null, summary: null as string | null, text: null as string | null },
+  output: {
+    title: null as string | null,
+    summary: null as string | null,
+    text: null as string | null,
+  },
 }
 
 const BASE_TASK = {
@@ -70,35 +74,55 @@ beforeEach(() => {
 describe('queueCiFixIfEligible', () => {
   test('bails silently when no task found for branch', async () => {
     mockGetTaskByBranch.mockReturnValue(undefined)
-    await queueCiFixIfEligible({ branch: 'kalos/task-NOTFOUND', checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: 'kalos/task-NOTFOUND',
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     expect(mockInsertTask).not.toHaveBeenCalled()
     expect(mockUpdateTask).not.toHaveBeenCalled()
   })
 
   test('bails when task is pending', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, status: 'pending' })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     expect(mockInsertTask).not.toHaveBeenCalled()
     expect(mockUpdateTask).not.toHaveBeenCalled()
   })
 
   test('bails when task is running', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, status: 'running' })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     expect(mockInsertTask).not.toHaveBeenCalled()
     expect(mockUpdateTask).not.toHaveBeenCalled()
   })
 
   test('bails when ciFixAttempts >= ciFixMaxAttempts', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, ciFixAttempts: 3 })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     expect(mockInsertTask).not.toHaveBeenCalled()
     expect(mockUpdateTask).not.toHaveBeenCalled()
   })
 
   test('inserts new task with incremented ciFixAttempts', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, ciFixAttempts: 1 })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     expect(mockInsertTask).toHaveBeenCalledTimes(1)
     const inserted = mockInsertTask.mock.calls[0]![0]
     expect(inserted.ciFixAttempts).toBe(2)
@@ -106,21 +130,33 @@ describe('queueCiFixIfEligible', () => {
 
   test('parentTaskId points to root when task has no parent', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, ciFixAttempts: 0, parentTaskId: null })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     const inserted = mockInsertTask.mock.calls[0]![0]
     expect(inserted.parentTaskId).toBe('TASK01')
   })
 
   test('parentTaskId always points to root when task already has a parent', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, ciFixAttempts: 1, parentTaskId: 'ROOT01' })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     const inserted = mockInsertTask.mock.calls[0]![0]
     expect(inserted.parentTaskId).toBe('ROOT01')
   })
 
   test('closes the original task with failed status', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     expect(mockUpdateTask).toHaveBeenCalledTimes(1)
     const [id, updates] = mockUpdateTask.mock.calls[0]!
     expect(id).toBe('TASK01')
@@ -130,13 +166,20 @@ describe('queueCiFixIfEligible', () => {
 
   test('new task preserves branch name', async () => {
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK })
-    await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: BASE_CHECK_RUN, repo: 'owner/repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
     const inserted = mockInsertTask.mock.calls[0]![0]
     expect(inserted.branch).toBe('kalos/task-TASK01')
   })
 
   test('new task description contains CI failure context', async () => {
-    const cr = { ...BASE_CHECK_RUN, output: { title: 'Test failed', summary: 'npm test exited 1', text: null } }
+    const cr = {
+      ...BASE_CHECK_RUN,
+      output: { title: 'Test failed', summary: 'npm test exited 1', text: null },
+    }
     mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK })
     await queueCiFixIfEligible({ branch: BASE_TASK.branch!, checkRun: cr, repo: 'owner/repo' })
     const inserted = mockInsertTask.mock.calls[0]![0]

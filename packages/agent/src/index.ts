@@ -59,7 +59,10 @@ process.on('SIGTERM', () => {
 })
 
 function currentHeadSha(workDir: string): string {
-  const r = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, stdio: ['ignore', 'pipe', 'pipe'] })
+  const r = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: workDir,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   if (r.status !== 0) throw new Error(`git rev-parse HEAD failed: ${r.stderr?.toString()}`)
   return r.stdout.toString().trim()
 }
@@ -125,7 +128,9 @@ async function main(): Promise<void> {
   })
 
   if (result.exitCode !== 0) {
-    console.error(`[agent] Claude Code exited with code ${result.exitCode} (signal=${result.signal})`)
+    console.error(
+      `[agent] Claude Code exited with code ${result.exitCode} (signal=${result.signal})`,
+    )
     console.log('PR_URL=')
     process.exit(result.exitCode ?? 1)
   }

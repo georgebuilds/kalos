@@ -84,7 +84,15 @@ describe('withRetry', () => {
     let calls = 0
     const err = new Error('non-retryable')
     await expect(
-      withRetry(async () => { calls++; throw err }, 3, 1, () => false),
+      withRetry(
+        async () => {
+          calls++
+          throw err
+        },
+        3,
+        1,
+        () => false,
+      ),
     ).rejects.toThrow('non-retryable')
     expect(calls).toBe(1)
   })
@@ -92,7 +100,14 @@ describe('withRetry', () => {
   test('throws last error after all retries are exhausted', async () => {
     let calls = 0
     await expect(
-      withRetry(async () => { calls++; throw new Error(`attempt ${calls}`) }, 3, 1),
+      withRetry(
+        async () => {
+          calls++
+          throw new Error(`attempt ${calls}`)
+        },
+        3,
+        1,
+      ),
     ).rejects.toThrow('attempt 3')
     expect(calls).toBe(3)
   })
@@ -101,7 +116,14 @@ describe('withRetry', () => {
     let calls = 0
     const err = Object.assign(new Error('server error'), { status: 503 })
     await expect(
-      withRetry(async () => { calls++; throw err }, 2, 1),
+      withRetry(
+        async () => {
+          calls++
+          throw err
+        },
+        2,
+        1,
+      ),
     ).rejects.toThrow('server error')
     expect(calls).toBe(2)
   })
@@ -110,7 +132,14 @@ describe('withRetry', () => {
     let calls = 0
     const err = Object.assign(new Error('bad request'), { status: 400 })
     await expect(
-      withRetry(async () => { calls++; throw err }, 3, 1),
+      withRetry(
+        async () => {
+          calls++
+          throw err
+        },
+        3,
+        1,
+      ),
     ).rejects.toThrow('bad request')
     expect(calls).toBe(1)
   })

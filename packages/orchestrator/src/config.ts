@@ -51,12 +51,26 @@ export const config = Object.freeze({
   toolchainVolume: process.env.KALOS_TOOLCHAIN_VOLUME ?? 'kalos-mise-cache',
   trustProxy: requireBool('KALOS_TRUST_PROXY', false),
   // ── Wizard-mutable. Lazy reads. ──────────────────────────────────────────
-  get kalosApiKey() { return process.env.KALOS_API_KEY },
-  get githubWebhookSecret() { return process.env.GITHUB_WEBHOOK_SECRET },
+  get kalosApiKey() {
+    return process.env.KALOS_API_KEY
+  },
+  get githubWebhookSecret() {
+    return process.env.GITHUB_WEBHOOK_SECRET
+  },
   // Anthropic-only — Kalos drives Claude Code, which only speaks Anthropic.
-  get anthropicApiKey() { return process.env.ANTHROPIC_API_KEY },
-  get githubAppId() { return process.env.GITHUB_APP_ID },
-  get githubAppPrivateKeyPath() { return process.env.GITHUB_APP_PRIVATE_KEY_PATH },
-  get githubAppPrivateKey() { return process.env.GITHUB_APP_PRIVATE_KEY },
-  get githubInstallationId() { return process.env.GITHUB_INSTALLATION_ID },
+  get anthropicApiKey() {
+    return process.env.ANTHROPIC_API_KEY
+  },
+  get githubAppId() {
+    return process.env.GITHUB_APP_ID
+  },
+  get githubAppPrivateKeyPath() {
+    return process.env.GITHUB_APP_PRIVATE_KEY_PATH
+  },
+  get githubAppPrivateKey() {
+    return process.env.GITHUB_APP_PRIVATE_KEY
+  },
+  get githubInstallationId() {
+    return process.env.GITHUB_INSTALLATION_ID
+  },
 })
