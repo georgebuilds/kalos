@@ -1,5 +1,7 @@
 # Kalos
 
+[![codecov](https://codecov.io/gh/georgebuilds/kalos/graph/badge.svg?branch=main)](https://codecov.io/gh/georgebuilds/kalos)
+
 Kalos is an open-source, self-hosted coding agent orchestrator. You give it a task via REST API, it spins up Claude Code against the target repo (clone → branch → write code → commit → open PR), and hands you back a pull request URL. Optionally, it can also review PRs and retry failed CI automatically.
 
 ---
