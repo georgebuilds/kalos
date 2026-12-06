@@ -6,7 +6,9 @@ function git(args: string[], workDir: string): string {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   if (result.status !== 0) {
-    throw new Error(result.stderr?.toString() ?? `git ${args.join(' ')} exited with ${result.status}`)
+    throw new Error(
+      result.stderr?.toString() ?? `git ${args.join(' ')} exited with ${result.status}`,
+    )
   }
   return result.stdout.toString()
 }
@@ -19,7 +21,9 @@ function gitWithAuth(token: string, args: string[], workDir?: string): string {
     { ...(workDir ? { cwd: workDir } : {}), stdio: ['ignore', 'pipe', 'pipe'] },
   )
   if (result.status !== 0) {
-    throw new Error(result.stderr?.toString() ?? `git ${args.join(' ')} exited with ${result.status}`)
+    throw new Error(
+      result.stderr?.toString() ?? `git ${args.join(' ')} exited with ${result.status}`,
+    )
   }
   return result.stdout.toString()
 }
@@ -31,7 +35,12 @@ export function cloneRepo(repo: string, token: string, targetDir: string, branch
   git(['config', 'user.name', 'kalos[bot]'], targetDir)
 }
 
-export function createBranch(branch: string, from: string, workDir: string, checkoutExisting = false): void {
+export function createBranch(
+  branch: string,
+  from: string,
+  workDir: string,
+  checkoutExisting = false,
+): void {
   if (checkoutExisting) {
     git(['fetch', 'origin', branch], workDir)
     git(['checkout', branch], workDir)

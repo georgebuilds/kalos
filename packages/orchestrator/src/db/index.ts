@@ -72,9 +72,15 @@ CREATE INDEX IF NOT EXISTS idx_pr_reviews_repo ON pr_reviews(repo, pull_number);
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_ts ON webhook_deliveries(ts);
 `)
 
-try { db.exec('ALTER TABLE tasks ADD COLUMN ci_fix_attempts INTEGER NOT NULL DEFAULT 0') } catch {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN parent_task_id TEXT') } catch {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN model_id TEXT') } catch {}
+try {
+  db.exec('ALTER TABLE tasks ADD COLUMN ci_fix_attempts INTEGER NOT NULL DEFAULT 0')
+} catch {}
+try {
+  db.exec('ALTER TABLE tasks ADD COLUMN parent_task_id TEXT')
+} catch {}
+try {
+  db.exec('ALTER TABLE tasks ADD COLUMN model_id TEXT')
+} catch {}
 
 const LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -195,7 +201,9 @@ const stmts = {
     VALUES ($id, $repo, $base_branch, $description, $branch, $ci_fix_attempts, $parent_task_id, $model_id, $created_at, $updated_at)
   `),
   getTask: db.prepare(`SELECT * FROM tasks WHERE id = ?`),
-  getTaskByBranch: db.prepare(`SELECT * FROM tasks WHERE branch = ? ORDER BY created_at DESC LIMIT 1`),
+  getTaskByBranch: db.prepare(
+    `SELECT * FROM tasks WHERE branch = ? ORDER BY created_at DESC LIMIT 1`,
+  ),
   getPending: db.prepare(`SELECT * FROM tasks WHERE status = 'pending'`),
   getNextPending: db.prepare(
     `SELECT * FROM tasks WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1`,
@@ -386,7 +394,9 @@ const repoSettingsStmts = {
 }
 
 export function getRepoSettings(repo: string): RepoSettings | null {
-  const row = repoSettingsStmts.get.get(repo) as { repo: string; model_id: string | null } | undefined
+  const row = repoSettingsStmts.get.get(repo) as
+    | { repo: string; model_id: string | null }
+    | undefined
   if (!row) return null
   return { repo: row.repo, modelId: row.model_id ?? null }
 }
@@ -420,10 +430,7 @@ export function setDefaultModelId(id: string): void {
 
 const tasksByStatusBaseSql = `SELECT * FROM tasks`
 
-export function getRecentTasksFiltered(
-  statuses: TaskStatus[] | null,
-  limit = 20,
-): Task[] {
+export function getRecentTasksFiltered(statuses: TaskStatus[] | null, limit = 20): Task[] {
   // No filter → fall back to the simple recent query.
   if (!statuses || statuses.length === 0) {
     return getRecentTasks(limit)

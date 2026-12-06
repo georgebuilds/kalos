@@ -8,7 +8,7 @@ settingsRouter.use('*', apiKeyMiddleware)
 
 settingsRouter.get('/default_model', (c) => {
   const id = getDefaultModelId()
-  return c.json({ modelId: id, model: id ? getModel(id) ?? null : null })
+  return c.json({ modelId: id, model: id ? (getModel(id) ?? null) : null })
 })
 
 settingsRouter.put('/default_model', async (c) => {

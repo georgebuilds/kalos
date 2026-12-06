@@ -10,8 +10,10 @@ import { config } from '../config.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
-const bundleJs = readFileSync(path.join(here, '..', 'ui', 'dashboard.js'), 'utf8')
-  .replace(/<\/script/gi, '<\\/script')
+const bundleJs = readFileSync(path.join(here, '..', 'ui', 'dashboard.js'), 'utf8').replace(
+  /<\/script/gi,
+  '<\\/script',
+)
 
 const SESSION_COOKIE = 'kalos_session'
 const SESSION_TTL_SECONDS = 60 * 60 * 12
@@ -54,11 +56,35 @@ function mask(s: string): string {
 
 function checkEnv() {
   return [
-    { key: 'ANTHROPIC_API_KEY', ok: Boolean(config.anthropicApiKey), detail: config.anthropicApiKey ? mask(config.anthropicApiKey) : 'missing' },
-    { key: 'GITHUB_APP_ID', ok: Boolean(config.githubAppId), detail: config.githubAppId ?? 'missing' },
-    { key: 'GITHUB_APP_PRIVATE_KEY', ok: Boolean(config.githubAppPrivateKeyPath ?? config.githubAppPrivateKey), detail: config.githubAppPrivateKeyPath ? path.basename(config.githubAppPrivateKeyPath) : config.githubAppPrivateKey ? '(inline)' : 'missing' },
-    { key: 'GITHUB_INSTALLATION_ID', ok: Boolean(config.githubInstallationId ?? getSetting('github_installation_id')), detail: config.githubInstallationId ?? getSetting('github_installation_id') ?? 'missing' },
-    { key: 'KALOS_API_KEY', ok: Boolean(config.kalosApiKey), detail: config.kalosApiKey ? 'set · auth on' : 'unset · OPEN' },
+    {
+      key: 'ANTHROPIC_API_KEY',
+      ok: Boolean(config.anthropicApiKey),
+      detail: config.anthropicApiKey ? mask(config.anthropicApiKey) : 'missing',
+    },
+    {
+      key: 'GITHUB_APP_ID',
+      ok: Boolean(config.githubAppId),
+      detail: config.githubAppId ?? 'missing',
+    },
+    {
+      key: 'GITHUB_APP_PRIVATE_KEY',
+      ok: Boolean(config.githubAppPrivateKeyPath ?? config.githubAppPrivateKey),
+      detail: config.githubAppPrivateKeyPath
+        ? path.basename(config.githubAppPrivateKeyPath)
+        : config.githubAppPrivateKey
+          ? '(inline)'
+          : 'missing',
+    },
+    {
+      key: 'GITHUB_INSTALLATION_ID',
+      ok: Boolean(config.githubInstallationId ?? getSetting('github_installation_id')),
+      detail: config.githubInstallationId ?? getSetting('github_installation_id') ?? 'missing',
+    },
+    {
+      key: 'KALOS_API_KEY',
+      ok: Boolean(config.kalosApiKey),
+      detail: config.kalosApiKey ? 'set · auth on' : 'unset · OPEN',
+    },
   ]
 }
 
@@ -68,12 +94,19 @@ function computeStats(tasks: Task[]) {
   const tasksToday = tasks.filter((t) => now - t.createdAt < dayMs).length
   const recent = tasks.slice(0, 100)
   const concluded = recent.filter((t) => t.status === 'completed' || t.status === 'failed')
-  const successRate = concluded.length === 0 ? null : concluded.filter((t) => t.status === 'completed').length / concluded.length
-  const durations = recent.filter((t) => t.completedAt != null).map((t) => (t.completedAt! - t.createdAt) / 1000).filter((s) => s >= 0 && Number.isFinite(s))
+  const successRate =
+    concluded.length === 0
+      ? null
+      : concluded.filter((t) => t.status === 'completed').length / concluded.length
+  const durations = recent
+    .filter((t) => t.completedAt != null)
+    .map((t) => (t.completedAt! - t.createdAt) / 1000)
+    .filter((s) => s >= 0 && Number.isFinite(s))
   return {
     tasksToday,
     successRate,
-    avgDurationSec: durations.length === 0 ? null : durations.reduce((a, b) => a + b, 0) / durations.length,
+    avgDurationSec:
+      durations.length === 0 ? null : durations.reduce((a, b) => a + b, 0) / durations.length,
     activeAgents: tasks.filter((t) => t.status === 'running').length,
     queueDepth: tasks.filter((t) => t.status === 'pending').length,
   }
@@ -81,9 +114,13 @@ function computeStats(tasks: Task[]) {
 
 function readVersion(): string {
   try {
-    const pkg = JSON.parse(readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')) as { version?: string }
+    const pkg = JSON.parse(readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')) as {
+      version?: string
+    }
     return pkg.version ?? '0.0.0'
-  } catch { return '0.0.0' }
+  } catch {
+    return '0.0.0'
+  }
 }
 const VERSION = readVersion()
 
@@ -107,7 +144,12 @@ function buildCsp(nonce: string): string {
 // new flow accepts ?key= once at the root, sets an HttpOnly cookie, and
 // redirects to a clean URL — every subsequent request authenticates via the
 // cookie, so the raw key never reappears in the URL bar.
-function isAuthorized(c: { req: { header: (n: string) => string | undefined; query: (k: string) => string | undefined } }, apiKey: string): boolean {
+function isAuthorized(
+  c: {
+    req: { header: (n: string) => string | undefined; query: (k: string) => string | undefined }
+  },
+  apiKey: string,
+): boolean {
   const header = c.req.header('X-Api-Key')
   if (header && safeEqual(header, apiKey)) return true
   const cookie = parseCookie(c.req.header('cookie'), SESSION_COOKIE)

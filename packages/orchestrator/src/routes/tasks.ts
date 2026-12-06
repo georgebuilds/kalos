@@ -47,7 +47,8 @@ function validateCreateTask(body: unknown): {
   }
   let modelId: string | null = null
   if (b.modelId !== undefined && b.modelId !== null) {
-    if (typeof b.modelId !== 'string' || !b.modelId) throw new Error('modelId must be a non-empty string')
+    if (typeof b.modelId !== 'string' || !b.modelId)
+      throw new Error('modelId must be a non-empty string')
     if (!getModel(b.modelId)) throw new Error(`Unknown modelId: ${b.modelId}`)
     modelId = b.modelId
   }
@@ -147,7 +148,7 @@ tasksRouter.get('/', (c) => {
   try {
     statuses = parseStatusParam(c.req.query('status'))
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : 'Invalid status'  }, 400)
+    return c.json({ error: err instanceof Error ? err.message : 'Invalid status' }, 400)
   }
   const limitRaw = c.req.query('limit')
   const limit = limitRaw ? Math.min(Math.max(parseInt(limitRaw, 10) || 20, 1), 100) : 20
@@ -197,7 +198,11 @@ tasksRouter.get('/:id/logs', async (c) => {
 
         flush()
 
-        if (task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled') {
+        if (
+          task.status === 'completed' ||
+          task.status === 'failed' ||
+          task.status === 'cancelled'
+        ) {
           controller.enqueue(new TextEncoder().encode('event: done\ndata: {}\n\n'))
           controller.close()
           return

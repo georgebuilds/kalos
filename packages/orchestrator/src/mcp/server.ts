@@ -77,9 +77,7 @@ mcpServer.registerTool(
       'List recent Kalos tasks. Pass `status` to filter (e.g. ["pending","running"] for active jobs).',
     inputSchema: {
       limit: z.number().int().min(1).max(100).optional(),
-      status: z
-        .array(z.enum(TASK_STATUS_VALUES as [TaskStatus, ...TaskStatus[]]))
-        .optional(),
+      status: z.array(z.enum(TASK_STATUS_VALUES as [TaskStatus, ...TaskStatus[]])).optional(),
     },
   },
   ({ limit, status }) => {

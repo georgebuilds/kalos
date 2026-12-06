@@ -1,0 +1,12 @@
+coverage:
+  status:
+    project:
+      default: off
+    patch:
+      default: off
+
+comment: false
+
+ignore:
+  - "packages/orchestrator/src/index.ts"
+  - "packages/agent/src/index.ts"

@@ -289,7 +289,9 @@ async function wizard(): Promise<void> {
           '',
           dim('Your KALOS_API_KEY (required for every REST + MCP request):'),
           '  ' + cyan(kalosApiKey),
-          dim("  Saved to .env. Don't share it — anyone with this key can spawn tasks on your behalf."),
+          dim(
+            "  Saved to .env. Don't share it — anyone with this key can spawn tasks on your behalf.",
+          ),
           '',
           dim('Try your first task:'),
           '',

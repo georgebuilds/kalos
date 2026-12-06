@@ -9,7 +9,10 @@ describe('hasChanges', () => {
 
   function spawnGit(args: string[], cwd: string) {
     const result = spawnSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-    if (result.status !== 0) throw new Error(result.stderr?.toString() ?? `git ${args.join(' ')} exited with ${result.status}`)
+    if (result.status !== 0)
+      throw new Error(
+        result.stderr?.toString() ?? `git ${args.join(' ')} exited with ${result.status}`,
+      )
   }
 
   test('returns false on clean repo', () => {

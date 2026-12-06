@@ -1,16 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-const {
-  mockGetRepoSettings,
-  mockSetRepoModelId,
-  mockClearRepoSettings,
-  mockListRepoSettings,
-} = vi.hoisted(() => ({
-  mockGetRepoSettings: vi.fn((_r: string) => null as { repo: string; modelId: string | null } | null),
-  mockSetRepoModelId: vi.fn((_r: string, _m: string | null) => {}),
-  mockClearRepoSettings: vi.fn((_r: string) => {}),
-  mockListRepoSettings: vi.fn(() => [] as Array<{ repo: string; modelId: string | null }>),
-}))
+const { mockGetRepoSettings, mockSetRepoModelId, mockClearRepoSettings, mockListRepoSettings } =
+  vi.hoisted(() => ({
+    mockGetRepoSettings: vi.fn(
+      (_r: string) => null as { repo: string; modelId: string | null } | null,
+    ),
+    mockSetRepoModelId: vi.fn((_r: string, _m: string | null) => {}),
+    mockClearRepoSettings: vi.fn((_r: string) => {}),
+    mockListRepoSettings: vi.fn(() => [] as Array<{ repo: string; modelId: string | null }>),
+  }))
 
 vi.mock('../db/index.js', () => ({
   getRepoSettings: mockGetRepoSettings,
