@@ -12,7 +12,7 @@ import {
 import { FALLBACK_MODEL_ID, parseOpenCodeModelId } from '@kalos/shared/models'
 import { createExecutor } from '../executors/index.js'
 import type { ExecutionResult } from '../executors/executor.js'
-import { parsePrUrl, sleep } from './utils.js'
+import { parsePrUrl } from './utils.js'
 import { config } from '../config.js'
 
 export const executor = createExecutor()
@@ -54,12 +54,18 @@ export function resolveTaskModel(task: Task): string {
 export async function monitorTask(task: Task, executionId: string): Promise<void> {
   const logStream = streamLogs(task.id, executionId)
 
-  const timeoutSignal = sleep(config.taskTimeoutMs).then((): null => null)
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined
+  const timeoutSignal = new Promise<null>((resolve) => {
+    timeoutHandle = setTimeout(() => resolve(null), config.taskTimeoutMs)
+    timeoutHandle.unref()
+  })
 
-  const result: ExecutionResult | null = await Promise.race([
-    executor.wait(executionId),
-    timeoutSignal,
-  ])
+  let result: ExecutionResult | null
+  try {
+    result = await Promise.race([executor.wait(executionId), timeoutSignal])
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle)
+  }
 
   if (result === null) {
     // Timed out — cancel the execution then record failure (unless the user
@@ -76,31 +82,56 @@ export async function monitorTask(task: Task, executionId: string): Promise<void
   if (shuttingDown) {
     // cleanup was already called by stopWorker.
     await logStream
-    updateTask(task.id, {
-      status: 'failed',
-      error: 'orchestrator shutdown',
-      completedAt: Date.now(),
-    })
+    const current = getTask(task.id)
+    if (current?.status !== 'cancelled') {
+      updateTask(task.id, {
+        status: 'failed',
+        error: 'orchestrator shutdown',
+        completedAt: Date.now(),
+      })
+    }
     return
   }
 
   await logStream
 
-  // If the task was cancelled while running, monitorTask will see exitCode=-1
-  // from the cleanup() call. Don't overwrite the cancel status.
-  const current = getTask(task.id)
-  if (current?.status === 'cancelled') return
-
-  const ts = Date.now()
-  if (result.exitCode === 0) {
-    const prUrl = parsePrUrl(result.stdout)
-    updateTask(task.id, { status: 'completed', prUrl, completedAt: ts })
-  } else {
-    const tail = getLogTailForTask(task.id, 5)
-      .map((l) => l.line)
-      .join('\n')
-    updateTask(task.id, { status: 'failed', error: tail, completedAt: ts })
+  try {
+    // If the task was cancelled while running, monitorTask will see exitCode=-1
+    // from the cleanup() call. Don't overwrite the cancel status.
+    const current = getTask(task.id)
+    if (current?.status !== 'cancelled') {
+      const ts = Date.now()
+      if (result.exitCode === 0) {
+        const prUrl = parsePrUrl(result.stdout)
+        updateTask(task.id, { status: 'completed', prUrl, completedAt: ts })
+      } else {
+        const tail = getLogTailForTask(task.id, 5)
+          .map((l) => l.line)
+          .join('\n')
+        updateTask(task.id, { status: 'failed', error: tail, completedAt: ts })
+      }
+    }
+  } finally {
+    try {
+      await executor.cleanup(executionId)
+    } catch (err: unknown) {
+      console.error(`[worker] cleanup error for task ${task.id}:`, err)
+    }
   }
+}
+
+/**
+ * Start monitoring an execution and register it in `inFlight` so `cancelTask`
+ * and `stopWorker` can tear it down. Used by both `dispatchTask` and
+ * `reconcileOnStartup` for re-attached Docker containers.
+ */
+export function trackTask(task: Task, executionId: string): Promise<void> {
+  const monitor = monitorTask(task, executionId).catch((err: unknown) => {
+    console.error(`[worker] Error watching task ${task.id}:`, err)
+  })
+  inFlight.set(task.id, { executionId, promise: monitor })
+  monitor.finally(() => inFlight.delete(task.id))
+  return monitor
 }
 
 async function streamLogs(taskId: string, executionId: string): Promise<void> {
@@ -152,11 +183,7 @@ async function dispatchTask(task: Task): Promise<void> {
 
   updateTask(task.id, { containerId: executionId })
 
-  const monitor = monitorTask(task, executionId).catch((err: unknown) => {
-    console.error(`[worker] Error watching task ${task.id}:`, err)
-  })
-  inFlight.set(task.id, { executionId, promise: monitor })
-  monitor.finally(() => inFlight.delete(task.id))
+  trackTask(task, executionId)
 }
 
 /**

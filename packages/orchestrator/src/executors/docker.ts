@@ -96,15 +96,21 @@ export class DockerExecutor implements Executor {
       }
 
       const fetchAt = Math.floor(Date.now() / 1000)
-      const logs = await withRetry(() => docker.getContainerLogs(exec.containerId, lastLogFetch))
-      if (logs.trim().length > 0) {
-        const newLines = logs.split('\n').filter((l) => l.trim().length > 0)
-        exec.allLines.push(...newLines)
-        exec.stdout += logs
-        this.notify(exec)
+      if (fetchAt > lastLogFetch) {
+        const logs = await withRetry(() =>
+          docker.getContainerLogs(exec.containerId, lastLogFetch, fetchAt),
+        )
+        if (logs.trim().length > 0) {
+          const newLines = logs.split('\n').filter((l) => l.trim().length > 0)
+          exec.allLines.push(...newLines)
+          exec.stdout += logs
+          this.notify(exec)
+        }
+        // Docker `since` is inclusive and `until` is exclusive, so bounding
+        // intermediate polls by `until=fetchAt` and advancing `lastLogFetch` to
+        // `fetchAt` prevents dropping lines emitted later in that same second.
+        lastLogFetch = fetchAt
       }
-      // Advance by 1 to avoid re-fetching logs in the same second (Docker since is inclusive).
-      lastLogFetch = fetchAt + 1
 
       await sleep(2000)
     }

@@ -16,7 +16,7 @@ export type DockerClient = {
   startContainer(id: string): Promise<void>
   stopContainer(id: string): Promise<void>
   removeContainer(id: string): Promise<void>
-  getContainerLogs(id: string, since?: number): Promise<string>
+  getContainerLogs(id: string, since?: number, until?: number): Promise<string>
   inspectContainer(id: string): Promise<{ State: { Status: string; ExitCode: number } }>
 }
 
@@ -250,11 +250,12 @@ export function createDockerClient(socketPath?: string): DockerClient {
       await req('DELETE', `/containers/${id}?force=true`)
     },
 
-    async getContainerLogs(id, since) {
+    async getContainerLogs(id, since, until) {
       const sinceParam = since !== undefined ? `&since=${since}` : ''
+      const untilParam = until !== undefined ? `&until=${until}` : ''
       const { status, buf } = await rawRequest({
         method: 'GET',
-        path: `/containers/${id}/logs?stdout=1&stderr=1&follow=0&timestamps=0&tail=1000${sinceParam}`,
+        path: `/containers/${id}/logs?stdout=1&stderr=1&follow=0&timestamps=0&tail=1000${sinceParam}${untilParam}`,
         socketPath: sock,
       })
       if (status < 200 || status >= 300) {

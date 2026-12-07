@@ -2,7 +2,8 @@ import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { ulid } from 'ulid'
 import { getCachedInstallationToken, getGithubConfig } from '../github/auth.js'
 import { config } from '../config.js'
@@ -17,6 +18,8 @@ import type { Executor, ExecutionResult } from './executor.js'
 type AgentChildProcess = ChildProcessByStdio<null, Readable, Readable>
 
 const DEFAULT_KILL_GRACE_MS = 5000
+const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
+export const DEFAULT_AGENT_ENTRY = join(PROJECT_ROOT, 'packages/agent/src/index.ts')
 
 /**
  * Explicit allowlist of host environment variables forwarded to the agent
@@ -161,7 +164,7 @@ export class ChildProcessExecutor implements Executor {
     this.killGraceMs = opts.killGraceMs ?? DEFAULT_KILL_GRACE_MS
     this.spawnCommand = opts.spawnCommand ?? {
       command: 'npx',
-      args: ['tsx', 'packages/agent/src/index.ts'],
+      args: ['tsx', DEFAULT_AGENT_ENTRY],
     }
   }
 
@@ -204,7 +207,7 @@ export class ChildProcessExecutor implements Executor {
     let proc: AgentChildProcess
     try {
       proc = spawn(this.spawnCommand.command, this.spawnCommand.args, {
-        cwd: process.cwd(),
+        cwd: PROJECT_ROOT,
         env,
         detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -301,6 +304,18 @@ class ChildExecution {
     this.proc = proc
     this.workspace = workspace
     this.secretsFile = secretsFile
+
+    this.proc.once('error', (err) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.stderrText = this.stderrText ? `${this.stderrText}\n${msg}` : msg
+      this.allLines.push(msg)
+      try {
+        rmSync(this.secretsFile, { force: true })
+      } catch {
+        // Best-effort cleanup on spawn error.
+      }
+      this.forceDone(-1)
+    })
   }
 
   private notify(): void {
@@ -329,23 +344,32 @@ class ChildExecution {
     ])
 
     this.stdoutText = stdout
-    this.stderrText = stderr
+    if (stderr) {
+      this.stderrText = this.stderrText ? `${stderr}\n${this.stderrText}` : stderr
+    }
 
     const code = await new Promise<number>((resolve) => {
+      if (this.done) {
+        resolve(this.exitCode ?? -1)
+        return
+      }
       if (this.proc.exitCode !== null) {
         resolve(this.proc.exitCode)
         return
       }
       this.proc.once('exit', (exitCode) => resolve(exitCode ?? -1))
+      this.proc.once('error', () => resolve(-1))
     })
     try {
       rmSync(this.secretsFile, { force: true })
     } catch {
       // Best-effort safeguard in case the agent crashed before unlinking.
     }
-    this.done = true
-    this.exitCode = code
-    this.notify()
+    if (!this.done) {
+      this.done = true
+      this.exitCode = code
+      this.notify()
+    }
   }
 }
 

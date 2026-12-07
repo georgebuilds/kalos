@@ -5,8 +5,8 @@ export function lastLines(text: string, n: number): string {
 const GITHUB_PR_URL_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/
 
 export function parsePrUrl(logs: string): string | null {
-  // Use the last match so early injected lines don't win.
-  const matches = [...logs.matchAll(/^PR_URL=(.+)$/gm)]
+  // Use the last match so early injected lines don't win (including empty `PR_URL=` sentinels).
+  const matches = [...logs.matchAll(/^PR_URL=(.*)$/gm)]
   if (matches.length === 0) return null
   const candidate = matches[matches.length - 1]![1]!.trim()
   return GITHUB_PR_URL_RE.test(candidate) ? candidate : null
