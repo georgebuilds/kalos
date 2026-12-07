@@ -1,10 +1,34 @@
 FROM node:26-slim
 
-# git + ca-certificates are only used by the orchestrator's startup wizard /
-# health checks; nothing in the request path shells out.
+ARG OPENCODE_VERSION=v2.4.5
+ARG OPENCODE_SHA256_AMD64=51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff
+ARG OPENCODE_SHA256_ARM64=d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e
+
+# git + curl + ca-certificates support the startup wizard, health checks, and
+# fetching the pinned OpenCode release binary used for headless PR reviews.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends git ca-certificates && \
+    apt-get install -y --no-install-recommends git curl ca-certificates && \
     rm -rf /var/lib/apt/lists/*
+
+# Install a pinned, checksum-verified OpenCode release binary system-wide for
+# headless zero-tool PR reviews (`opencode run --standalone`) and wizard validation.
+RUN arch="$(dpkg --print-architecture)" && \
+    case "$arch" in \
+      amd64) opencode_arch="x64"; expected_sha="${OPENCODE_SHA256_AMD64}" ;; \
+      arm64) opencode_arch="arm64"; expected_sha="${OPENCODE_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL "https://github.com/anomalyco/opencode/releases/download/${OPENCODE_VERSION}/opencode-linux-${opencode_arch}.tar.gz" -o /tmp/opencode.tar.gz && \
+    echo "${expected_sha}  /tmp/opencode.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/opencode.tar.gz -C /tmp opencode && \
+    install -m 0755 /tmp/opencode /usr/local/bin/opencode && \
+    rm -f /tmp/opencode /tmp/opencode.tar.gz
+
+# Defensive OpenCode headless defaults (also enforced per-run by review.ts).
+ENV OPENCODE_DISABLE_AUTOUPDATE=1
+ENV OPENCODE_DISABLE_PROJECT_CONFIG=1
+ENV OPENCODE_CONFIG_PROJECT_DISABLE=1
+ENV OPENCODE_FILEWATCHER_DISABLE=1
 
 WORKDIR /app
 

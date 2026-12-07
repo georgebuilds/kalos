@@ -8,7 +8,6 @@ import {
   normalizeModelId,
   parseOpenCodeModelId,
   getModel,
-  resolveModelSlug,
 } from './index.js'
 
 describe('model registry shape', () => {
@@ -205,27 +204,5 @@ describe('getModel', () => {
   test('returns undefined for unknown or non-catalog IDs', () => {
     expect(getModel('bogus-9000')).toBeUndefined()
     expect(getModel('custom/not-in-catalog')).toBeUndefined()
-  })
-})
-
-describe('resolveModelSlug (Phase 1 compatibility)', () => {
-  test('returns bare Claude slug for Anthropic canonical and legacy IDs', () => {
-    expect(resolveModelSlug('sonnet-4.6')).toBe('claude-sonnet-4-6')
-    expect(resolveModelSlug('sonnet-4.5')).toBe('claude-sonnet-4-6')
-    expect(resolveModelSlug('haiku-4')).toBe('claude-haiku-4-5')
-    expect(resolveModelSlug('anthropic/claude-sonnet-5-5')).toBe('claude-sonnet-5-5')
-    expect(resolveModelSlug('anthropic/claude-opus-4-7#high')).toBe('claude-opus-4-7')
-  })
-
-  test('returns canonical provider/model for non-Anthropic providers', () => {
-    expect(resolveModelSlug('openai/gpt-6.2-sol')).toBe('openai/gpt-6.2-sol')
-    expect(resolveModelSlug('opencode-go/deepseek-v4.1-flash#fast')).toBe(
-      'opencode-go/deepseek-v4.1-flash#fast',
-    )
-  })
-
-  test('throws on invalid model id', () => {
-    expect(() => resolveModelSlug('does-not-exist')).toThrow(/Unknown model id/)
-    expect(() => resolveModelSlug('../evil/model')).toThrow(/Unknown model id/)
   })
 })

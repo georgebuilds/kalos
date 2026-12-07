@@ -50,6 +50,22 @@ if (config.executor === 'process' && !isMiseAvailable()) {
   console.warn('[orchestrator] Install with: curl https://mise.run | sh   (https://mise.jdx.dev)')
 }
 
+// Warn loudly at startup if OpenCode is missing when process-mode execution or
+// webhook-triggered PR reviews are enabled.
+if (
+  (config.executor === 'process' || Boolean(config.githubWebhookSecret)) &&
+  !isOpenCodeAvailable()
+) {
+  const needs = [
+    ...(config.executor === 'process' ? ['process-mode agent tasks'] : []),
+    ...(config.githubWebhookSecret ? ['automated PR reviews'] : []),
+  ].join(' and ')
+  console.warn(
+    `[orchestrator] opencode binary ("${config.opencodeBin}") is not available — ${needs} will fail until it is installed or KALOS_OPENCODE_BIN is set.`,
+  )
+  console.warn('[orchestrator] Install OpenCode from: https://opencode.ai')
+}
+
 try {
   await reconcileOnStartup()
 } catch (err) {
@@ -88,5 +104,10 @@ process.on('SIGINT', shutdown)
 
 function isMiseAvailable(): boolean {
   const r = spawnSync('mise', ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  return !r.error && r.status === 0
+}
+
+function isOpenCodeAvailable(): boolean {
+  const r = spawnSync(config.opencodeBin, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
   return !r.error && r.status === 0
 }

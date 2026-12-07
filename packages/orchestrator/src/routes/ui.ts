@@ -7,6 +7,7 @@ import { type Task, getSetting, getRecentTasks, getDefaultModelId } from '../db/
 import { getModel, FALLBACK_MODEL_ID, normalizeModelId } from '@kalos/shared/models'
 import { safeEqual } from '../auth.js'
 import { config } from '../config.js'
+import { inspectProviderCredentialStatus } from '../credentials.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -50,17 +51,10 @@ function parseCookie(header: string | undefined, name: string): string | null {
   return null
 }
 
-function mask(s: string): string {
-  return s.length <= 8 ? '••••' : `${s.slice(0, 4)}••••${s.slice(-4)}`
-}
-
 function checkEnv() {
+  const activeDefaultModelId = getDefaultModelId() ?? FALLBACK_MODEL_ID
   return [
-    {
-      key: 'ANTHROPIC_API_KEY',
-      ok: Boolean(config.anthropicApiKey),
-      detail: config.anthropicApiKey ? mask(config.anthropicApiKey) : 'missing',
-    },
+    inspectProviderCredentialStatus(activeDefaultModelId),
     {
       key: 'GITHUB_APP_ID',
       ok: Boolean(config.githubAppId),

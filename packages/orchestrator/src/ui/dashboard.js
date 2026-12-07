@@ -405,7 +405,7 @@ function buildMasthead(data) {
         h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
         'orchestrator',
         h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
-        data.defaultModel?.label ?? 'claude code',
+        data.defaultModel?.label ?? 'opencode',
       ),
     ),
     h('div', { class: 'meta' },

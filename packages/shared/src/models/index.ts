@@ -309,15 +309,3 @@ export function getModel(id: string): Model | undefined {
   const normalized = normalizeModelId(id)
   return MODELS.find((m) => m.id === normalized)
 }
-
-/**
- * Backward-compatible Phase 1 helper for the existing Claude Code agent and
- * direct Anthropic Messages PR reviewer until Phases 2 and 3 switch execution
- * over to OpenCode. Strips the `anthropic/` prefix so Anthropic callers keep
- * receiving bare Claude slugs (`claude-sonnet-5-5`), and throws on invalid IDs.
- */
-export function resolveModelSlug(id: string): string {
-  const parsed = parseOpenCodeModelId(id)
-  if (!parsed) throw new Error(`Unknown model id: ${id}`)
-  return parsed.provider === 'anthropic' ? parsed.model : parsed.id
-}
