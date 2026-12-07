@@ -168,7 +168,7 @@ function tryHydrateFromPrimary(rootDir, lockHash, expectedStamp) {
 }
 
 function runNpmCi(rootDir) {
-  const args = ['ci', '--prefer-offline', '--no-audit', '--no-fund']
+  const args = ['ci', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund']
   const npmExecPath = process.env.npm_execpath
   const res =
     npmExecPath && /\.(c|m)?js$/.test(npmExecPath) && existsSync(npmExecPath)

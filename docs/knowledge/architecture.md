@@ -1,7 +1,7 @@
 ---
 type: "architecture"
 title: "Architecture"
-tags: ["architecture", "node22", "orchestrator", "agent", "sqlite"]
+tags: ["architecture", "node26", "orchestrator", "agent", "sqlite"]
 status: "stable"
 generated:
   by: "human:george"
@@ -10,7 +10,7 @@ generated:
 
 # Architecture
 
-`kalos` is a Node 22 npm workspaces monorepo (`packages/orchestrator`, `packages/agent`, `packages/shared`) executed directly with `tsx` without a build step.
+`kalos` is a Node 26 npm workspaces monorepo (`packages/orchestrator`, `packages/agent`, `packages/shared`, with `engines.node >= 22` for local host compatibility) executed directly with `tsx` without a build step.
 
 ## Workspace Packages
 
@@ -31,7 +31,7 @@ The orchestrator and agent communicate completion through stdout: the worker sca
 
 ## Toolchain Pinning
 
-Before launching Claude Code, `installToolchain` (`packages/agent/src/runtime.ts`) inspects `.tool-versions` (exclusive priority) or `.nvmrc`, `.node-version`, `go.mod`, `composer.json`, and `package.json#packageManager`. In Docker mode, the shared `kalos-mise-cache` volume (pre-seeded with Node 20/22 and Go 1.26) is mounted read-only at `/cache/mise:ro`; if all requested versions are already present, they are used directly, and any unseeded runtime is installed into a per-task ephemeral directory under `/tmp` whose `shims/` directory is prepended to `PATH`.
+Before launching Claude Code, `installToolchain` (`packages/agent/src/runtime.ts`) inspects `.tool-versions` (exclusive priority) or `.nvmrc`, `.node-version`, `go.mod`, `composer.json`, and `package.json#packageManager`. In Docker mode, the shared `kalos-mise-cache` volume (pre-seeded with Node 22/24/26 and Go 1.26) is mounted read-only at `/cache/mise:ro`; if all requested versions are already present, they are used directly, and any unseeded runtime is installed into a per-task ephemeral directory under `/tmp` whose `shims/` directory is prepended to `PATH`.
 
 ## Related
 

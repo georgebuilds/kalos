@@ -1,4 +1,4 @@
-FROM node:22-slim
+FROM node:26-slim
 
 ARG MISE_VERSION=v2026.12.5
 ARG MISE_SHA256_AMD64=144e9d71401f86e975375a1b466e8ee419f2e0c3f7a5d5d217e436545e1cc624
@@ -30,7 +30,7 @@ RUN arch="$(dpkg --print-architecture)" && \
     rm -f /tmp/mise
 
 # Claude Code is the agent loop. The agent process spawns `claude -p ...` in
-# headless mode for every task. node 22 in the base image runs it.
+# headless mode for every task. node 26 in the base image runs it.
 RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
 # /cache/mise is the shared data root. At runtime the orchestrator mounts the
@@ -45,7 +45,7 @@ ENV PATH=/cache/mise/shims:${PATH}
 # mounted read-only, runtime.ts installs it into a per-task ephemeral dir.
 RUN mkdir -p /cache/mise && \
     mise install \
-      node@22 node@20 \
+      node@26 node@24 node@22 \
       go@1.26 && \
     mise reshim && \
     chown -R node:node /cache/mise

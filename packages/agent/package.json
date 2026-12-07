@@ -10,8 +10,8 @@
   },
   "dependencies": {
     "@kalos/shared": "*",
-    "@octokit/rest": "^21.1.1",
-    "ulid": "^2.3.0"
+    "@octokit/rest": "^22.0.1",
+    "ulid": "^3.0.2"
   },
   "devDependencies": {}
 }
