@@ -1,8 +1,8 @@
 # kalos
 
-> A self-hosted coding-agent orchestrator. POST a task with a repository and description; kalos clones the repository, runs Claude Code in headless mode (`claude -p ...`) inside an isolated execution context, commits the work, and opens a pull request. Optionally reviews pull requests and retries failing CI automatically.
+> A self-hosted coding-agent orchestrator. POST a task with a repository and description; kalos clones the repository, runs OpenCode in headless standalone mode (`opencode run --standalone --format json --auto --archived`) inside an isolated execution context, commits the work, and opens a pull request. Optionally reviews pull requests via zero-tool OpenCode and retries failing CI automatically.
 
-kalos is built to be self-hosted: bring your own Anthropic API key and GitHub App, run on a Linux VPS or locally, and interact via REST, MCP (Streamable HTTP), or the built-in read-only web dashboard. Two execution modes share the same agent wrapper: a **process** executor (runs the agent as a child Node process on the host with an allowlisted environment) and a **docker** executor (per-task non-root containers with `--cap-drop ALL`, `no-new-privileges`, a configurable memory limit defaulting to 2048 MB, ephemeral `/run/secrets/agent.json` secret injection, and a read-only shared toolchain cache).
+kalos is built to be self-hosted: bring your own provider API key (OpenCode Go, Anthropic, OpenAI, Google, OpenRouter, DeepSeek, and more) or `opencode auth export --standalone` bundle plus a GitHub App, run on a Linux VPS or locally, and interact via REST, MCP (Streamable HTTP), or the built-in read-only web dashboard. Two execution modes share the same agent wrapper: a **process** executor (runs the agent as a child Node process on the host with an allowlisted environment excluding host `XDG_*` paths and an ephemeral `0600` per-task secret file) and a **docker** executor (per-task non-root containers with `--cap-drop ALL`, `no-new-privileges`, a configurable memory limit defaulting to 2048 MB, ephemeral `/run/secrets/agent.json` least-privilege secret injection, and a read-only shared toolchain cache).
 
 Project runtime versions are resolved per-task via [mise](https://mise.jdx.dev), so test commands honor `.tool-versions`, `.nvmrc`, `.node-version`, `go.mod`, `composer.json`, and `package.json#packageManager`.
 
@@ -20,49 +20,54 @@ Project runtime versions are resolved per-task via [mise](https://mise.jdx.dev),
 
 Three Node 26 TypeScript packages in an npm workspace (executed via `tsx`, with no compile step):
 
-- **`packages/orchestrator`** - Hono HTTP server on `@hono/node-server`, `better-sqlite3` task database (WAL mode, prepared statements, raw SQL), GitHub App auth (hand-rolled RS256 JWT + cached installation tokens), stateless Streamable HTTP MCP server (`@modelcontextprotocol/sdk`), hand-rolled Docker Unix-socket client over `node:http`, queue worker, startup reconciliation, interactive setup wizard, and HMAC-cookie-authenticated read-only dashboard.
-- **`packages/agent`** - single-shot agent wrapper. Reads task metadata from env and credentials from `/run/secrets/agent.json` (unlinking the file immediately) or env fallback, clones the repo, checks out or creates the task branch, primes mise, spawns headless Claude Code (`claude -p ... --output-format stream-json --dangerously-skip-permissions --verbose`), commits leftover changes, pushes the branch, opens the PR with Claude's extracted summary, and prints `PR_URL=...` to stdout.
-- **`packages/shared`** - single source of truth for the Anthropic model registry (`packages/shared/src/models/index.ts`), mapping kalos model IDs (Opus, Sonnet, Haiku, current and previous generation) to Claude Code `--model` slugs.
+- **`packages/orchestrator`** - Hono HTTP server on `@hono/node-server`, `better-sqlite3` task database (WAL mode, prepared statements, raw SQL, idempotent legacy model-ID migration), multi-provider credential resolver, GitHub App auth (hand-rolled RS256 JWT + cached installation tokens), headless zero-tool OpenCode PR reviewer, stateless Streamable HTTP MCP server (`@modelcontextprotocol/sdk`), hand-rolled Docker Unix-socket client over `node:http`, queue worker, startup reconciliation, interactive multi-provider setup wizard, and HMAC-cookie-authenticated read-only dashboard.
+- **`packages/agent`** - single-shot agent wrapper. Reads task metadata from env and least-privilege credentials from `KALOS_SECRETS_FILE` or `/run/secrets/agent.json` (unlinking the file immediately) or env fallback, clones the repo, checks out or creates the task branch, primes mise, allocates an isolated per-task `0700` `XDG_*` scratch directory, imports optional `OPENCODE_AUTH_EXPORT` bundles via `opencode auth import --standalone`, spawns headless OpenCode (`opencode run --standalone --format json --auto --archived --agent build --model <provider/model[#variant]>`) with the task prompt piped over `stdin` and `OPENCODE_DISABLE_*` lockdown flags, commits leftover changes, pushes the branch, opens the PR with the summary extracted via `@kalos/shared/opencode-stream`, and prints `PR_URL=...` to stdout.
+- **`packages/shared`** - cross-package shared modules: the multi-provider OpenCode model registry (`packages/shared/src/models/index.ts`, with canonical `provider/model[#variant]` identifiers, vendor-neutral `frontier | standard | fast` tiers, `PROVIDER_ENV_MAP`, `LEGACY_MODEL_ID_MAP`, `normalizeModelId`, and `parseOpenCodeModelId`) and the OpenCode `--format json` NDJSON stream parser (`packages/shared/src/opencode-stream/index.ts`, `createOpenCodeJsonStreamParser`).
 
-The orchestrator and agent communicate completion over a **stdout protocol**: the orchestrator scans captured stdout for the last `PR_URL=<url>` line. On `SIGTERM`, the agent forwards termination to its Claude Code process group (escalating to `SIGKILL` after a grace period) and prints `PR_URL=` so cancellation and timeouts exit cleanly without orphaned processes.
+The orchestrator and agent communicate completion over a **stdout protocol**: the orchestrator scans captured stdout for the last `PR_URL=<url>` line (every OpenCode stream line is prefixed with `[opencode]` or `[opencode:err]`). On `SIGTERM`, the agent forwards termination to its OpenCode process group (escalating to `SIGKILL` after 5 seconds), removes its per-task `0700` `XDG_*` scratch directory, and prints `PR_URL=` so cancellation and timeouts exit cleanly without orphaned processes.
 
 ## Key source files
 
 ### Orchestrator (`packages/orchestrator/src/`)
 
-- `index.ts` - entrypoint; runs setup wizard when needed, enforces `KALOS_API_KEY` (unless `KALOS_ALLOW_OPEN=true`), reconciles in-flight tasks, starts the worker, and serves HTTP
-- `config.ts` - environment-driven configuration (`EXECUTOR`, `AGENT_MEMORY_MB`, `KALOS_TRUST_PROXY`, lazy wizard-mutable credentials)
+- `index.ts` - entrypoint; runs setup wizard when needed, checks `isOpenCodeAvailable()` and `isMiseAvailable()`, enforces `KALOS_API_KEY` (unless `KALOS_ALLOW_OPEN=true`), reconciles in-flight tasks, starts the worker, and serves HTTP
+- `config.ts` - environment-driven configuration (`EXECUTOR`, `AGENT_MEMORY_MB`, `KALOS_TRUST_PROXY`, `KALOS_OPENCODE_BIN`, `KALOS_OPENCODE_AUTH_FILE`, `KALOS_OPENCODE_CONFIG_CONTENT`, `KALOS_OPENCODE_CONFIG_FILE`, multi-provider `PROVIDER_ENV_MAP` keys, lazy wizard-mutable credentials)
+- `credentials.ts` - least-privilege per-provider credential resolver and `opencode auth export` filter scoped by provider `integrationID`
 - `auth.ts` - timing-safe API key comparison (`safeEqual`) and `X-Api-Key` middleware
 - `rate-limit.ts` - shared bounded sliding-window rate limiter and client IP extraction (socket remote address or `X-Forwarded-For` when `KALOS_TRUST_PROXY=true`)
-- `queue/worker.ts` - polls pending tasks, resolves model precedence (per-task -> per-repo -> global default -> fallback), dispatches to the executor, streams logs, handles cancellation and timeouts
+- `queue/worker.ts` - polls pending tasks, normalizes and resolves model precedence (per-task -> per-repo -> global default -> fallback), dispatches to the executor, streams logs, handles cancellation and timeouts
 - `queue/reconcile.ts` - startup reconciliation: re-attaches to running Docker containers or marks orphaned process tasks failed
-- `executors/docker.ts` - `EXECUTOR=docker`: creates non-root containers (`--cap-drop ALL`, `no-new-privileges`, configurable `AGENT_MEMORY_MB`), injects `/run/secrets/agent.json` via Docker archive API (`0600`, `node:node`), mounts `kalos-mise-cache` read-only at `/cache/mise:ro`
-- `executors/child-process.ts` - `EXECUTOR=process`: spawns agent in its own process group with an explicit allowlisted host environment and process-group termination on cleanup
+- `executors/docker.ts` - `EXECUTOR=docker`: validates provider credentials, creates non-root containers (`--cap-drop ALL`, `no-new-privileges`, configurable `AGENT_MEMORY_MB`), injects least-privilege `/run/secrets/agent.json` via Docker archive API (`0600`, `node:node`), mounts `kalos-mise-cache` read-only at `/cache/mise:ro`
+- `executors/child-process.ts` - `EXECUTOR=process`: validates provider credentials, writes a `0600` per-task secret file (`KALOS_SECRETS_FILE`), spawns agent in its own process group with an explicit allowlisted host environment (excluding host `XDG_*` paths and all secrets), and cleans up both workspace and secret file
 - `docker/client.ts` - minimal Docker Engine Unix-socket client using `node:http`, including POSIX ustar tar archive builder for secret injection
-- `github/auth.ts`, `github/webhook.ts`, `github/ci-fix.ts`, `github/review.ts` - GitHub App JWT/token auth, HMAC-SHA256 webhook verification, CI failure auto-retry preserving `modelId`, and automated PR review via GitHub REST API diff endpoint + Anthropic Messages API
+- `github/auth.ts`, `github/webhook.ts`, `github/ci-fix.ts`, `github/review.ts` - GitHub App JWT/token auth, HMAC-SHA256 webhook verification, CI failure auto-retry preserving `modelId`, and automated PR review via GitHub REST API diff endpoint + zero-tool headless `opencode run --standalone --agent kalos-reviewer` piped over `stdin`
 - `mcp/router.ts`, `mcp/server.ts` - per-request stateless Streamable HTTP MCP server (`create_task`, `get_task`, `list_tasks`, `cancel_task`, `get_task_logs`) with `Origin` validation, 64 KB body cap, and task creation rate limiting
 - `routes/tasks.ts`, `routes/models.ts`, `routes/settings.ts`, `routes/repos.ts`, `routes/webhooks.ts`, `routes/ui.ts` - REST API, SSE log streaming, GitHub webhooks, and HMAC-cookie-authenticated web dashboard
-- `db/index.ts` - SQLite schema and prepared-statement helpers (`tasks`, `task_logs`, `settings`, `repo_settings`, `pr_reviews`, `webhook_deliveries`)
+- `wizard/index.ts` - interactive first-run setup wizard supporting multi-provider selection, `opencode models --standalone` credential validation, default model choice, and GitHub App configuration
+- `db/index.ts` - SQLite schema, idempotent `migration_opencode_model_ids_v1` startup migration, and prepared-statement helpers (`tasks`, `task_logs`, `settings`, `repo_settings`, `pr_reviews`, `webhook_deliveries`)
+- `Dockerfile` - non-root (`USER node`) `node:26-slim` image with pinned, SHA-256-verified `opencode` (`v2.4.5`), `OPENCODE_DISABLE_*` defaults, and locked `npm ci --ignore-scripts` install
 
 ### Agent (`packages/agent/src/`)
 
-- `index.ts` - entrypoint; loads `/run/secrets/agent.json`, clones repo, creates/checks out branch, runs `installToolchain`, strips secret env vars, invokes Claude Code, commits, pushes, and opens the PR
-- `claude.ts` - spawns headless `claude` with a stripped env (passing only `ANTHROPIC_API_KEY` + safe vars), streams NDJSON logs, extracts final assistant summary, and manages process-group shutdown
+- `index.ts` - entrypoint; loads ephemeral secrets, clones repo, creates/checks out branch, runs `installToolchain`, strips secret env vars, invokes headless OpenCode, commits, pushes, and opens the PR
+- `opencode.ts` - allocates isolated `0700` `XDG_*` scratch directories, imports optional `OPENCODE_AUTH_EXPORT`, spawns headless `opencode run --standalone --format json --auto --archived --agent build` with prompt piped over `stdin`, stripped allowlist env, and `OPENCODE_*` lockdown config, streams NDJSON logs, extracts final summary, and manages negative-PID process-group shutdown
+- `secrets.ts` - loads and immediately unlinks `KALOS_SECRETS_FILE` or `/run/secrets/agent.json` (with local dev env fallback) for least-privilege multi-provider payloads
 - `runtime.ts` - mise manifest detection and toolchain installation with read-only `/cache/mise` fallback to a per-task ephemeral directory
 - `git.ts` - `node:child_process.spawnSync` git operations using bearer auth headers (including authenticated branch fetch for CI fixes)
 - `pr.ts` - Octokit pull-request creation with existing-PR fallback on 422
-- `Dockerfile` - non-root (`USER node`) `node:26-slim` image with pinned, checksum-verified `mise`, pinned `@anthropic-ai/claude-code`, pre-seeded Node 22/24/26 and Go 1.26, and locked `npm ci` install
+- `Dockerfile` - non-root (`USER node`) `node:26-slim` image with pinned, checksum-verified `mise` and `opencode` (`v2.4.5`), system `ripgrep`, `OPENCODE_DISABLE_*` defaults, pre-seeded Node 22/24/26 and Go 1.26, and locked `npm ci` install
 
 ### Shared (`packages/shared/src/`)
 
-- `models/index.ts` - Anthropic model registry (`resolveModelSlug`, `getModel`, `FALLBACK_MODEL_ID`)
+- `models/index.ts` - curated multi-provider OpenCode model registry (`MODELS`, `PROVIDER_ENV_MAP`, `LEGACY_MODEL_ID_MAP`, `normalizeModelId`, `parseOpenCodeModelId`, `getModel`, `FALLBACK_MODEL_ID`)
+- `opencode-stream/index.ts` - OpenCode `--format json` NDJSON stream parser (`createOpenCodeJsonStreamParser`) shared by `packages/agent` and `packages/orchestrator` PR reviews
 
 ## Stack
 
 - **Runtime:** Node 26 everywhere (orchestrator, agent, Dockerfiles, CI); TypeScript runs via `tsx`
 - **HTTP:** Hono on `@hono/node-server`
 - **Database:** `better-sqlite3` (synchronous, WAL mode, `PRAGMA synchronous = NORMAL`, raw SQL)
-- **Agent loop:** Claude Code (`@anthropic-ai/claude-code`) in headless mode (`claude -p ...`), Anthropic-only
+- **Agent loop & PR review:** OpenCode (`opencode run --standalone --format json --auto --archived`) using pinned native `opencode` binaries, multi-provider
 - **GitHub:** `@octokit/rest` + hand-rolled GitHub App JWT (`node:crypto`)
 - **Docker:** hand-rolled Unix-socket client over `node:http`
 - **MCP:** `@modelcontextprotocol/sdk` over stateless Streamable HTTP (`2025-03-26` spec)

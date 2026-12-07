@@ -11,7 +11,7 @@ export const mcpRouter = new Hono()
 
 function isAllowedOrigin(c: Context): boolean {
   const origin = c.req.header('origin')
-  // Non-browser MCP clients (Claude Desktop, CLI tools) do not send Origin.
+  // Non-browser MCP clients (desktop apps, CLI tools) do not send Origin.
   if (origin === undefined) return true
 
   let parsedOrigin: URL

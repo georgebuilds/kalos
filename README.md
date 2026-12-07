@@ -2,7 +2,7 @@
 
 [![codecov](https://codecov.io/gh/georgebuilds/kalos/graph/badge.svg?branch=main)](https://codecov.io/gh/georgebuilds/kalos)
 
-Kalos is an open-source, self-hosted coding agent orchestrator. You give it a task via REST API, it spins up Claude Code against the target repo (clone → branch → write code → commit → open PR), and hands you back a pull request URL. Optionally, it can also review PRs and retry failed CI automatically.
+Kalos is an open-source, self-hosted coding agent orchestrator. You give it a task via REST API or MCP, it spins up OpenCode headless against the target repo (clone → branch → write code → commit → open PR), and hands you back a pull request URL. Optionally, it can also review PRs and retry failed CI automatically.
 
 ---
 
@@ -10,9 +10,9 @@ Kalos is an open-source, self-hosted coding agent orchestrator. You give it a ta
 
 1. You `POST /tasks` with a repo and a description of what you want done
 2. Kalos queues the task and dispatches an agent when a slot is free
-3. The agent clones the repo, primes mise, runs `claude -p "<your task>"` headless, then commits, pushes, and opens a PR
+3. The agent clones the repo, primes mise, runs `opencode run --standalone --format json --auto --archived --agent build --model <id>` headless (piping the task prompt over `stdin`), then commits, pushes, and opens a PR
 4. Task status and logs are available via REST + SSE in real time
-5. Optionally: Kalos reviews the PR via webhook, and re-queues a fix task if CI fails
+5. Optionally: Kalos reviews the PR via webhook using headless zero-tool OpenCode, and re-queues a fix task if CI fails
 
 ---
 
@@ -21,11 +21,11 @@ Kalos is an open-source, self-hosted coding agent orchestrator. You give it a ta
 - **Runtime:** Node 26 everywhere — orchestrator, agent, Dockerfiles (`engines.node: >=22` for local host compatibility). TypeScript runs via `tsx` (no compile step).
 - **HTTP:** Hono on `@hono/node-server`
 - **Database:** `better-sqlite3` — raw SQL, WAL mode, no ORM
-- **Agent loop:** [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) in headless mode (`claude -p ...`). Anthropic-only.
-- **Models:** registry of 6 anthropic models in [`packages/shared/src/models/index.ts`](packages/shared/src/models/index.ts) — Opus / Sonnet / Haiku, current + previous gen each
+- **Agent loop:** [OpenCode](https://opencode.ai) in headless standalone mode (`opencode run --standalone --format json --auto --archived`) for both coding tasks and zero-tool PR reviews. Multi-provider (OpenCode Go, Anthropic, OpenAI, Google, OpenRouter, DeepSeek, and more).
+- **Models:** curated multi-provider registry in [`packages/shared/src/models/index.ts`](packages/shared/src/models/index.ts) using canonical `provider/model[#variant]` identifiers across `frontier`, `standard`, and `fast` tiers (with automatic normalization of legacy bare IDs).
 - **GitHub:** `@octokit/rest`, GitHub App auth via hand-rolled JWT
 - **Docker:** hand-rolled Unix socket client over `node:http` — used only when `EXECUTOR=docker`
-- **MCP:** Streamable HTTP server exposing task management tools to MCP clients (Claude Desktop, etc.)
+- **MCP:** Streamable HTTP server exposing task management tools to MCP clients (OpenCode, desktop clients, CLI tools)
 - **Tests:** vitest
 - **Monorepo:** npm workspaces — `packages/orchestrator`, `packages/agent`, `packages/shared`
 
@@ -33,7 +33,7 @@ Kalos is an open-source, self-hosted coding agent orchestrator. You give it a ta
 
 ## Self-hosting
 
-There are two deployment paths. Both require a GitHub App and an Anthropic API key. The difference is how agent tasks are executed.
+There are two deployment paths. Both require a GitHub App and credentials for at least one OpenCode provider (a direct provider API key such as `ANTHROPIC_API_KEY`, `OPENCODE_API_KEY`, `OPENAI_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`, or an `opencode auth export --standalone` JSON bundle). The difference is how agent tasks are executed.
 
 | | PaaS | VPS + Docker |
 |---|---|---|
@@ -76,10 +76,10 @@ After saving: generate a **private key** (downloads as a `.pem` file), then **in
 **Requirements:**
 - Node 26 on the host (`>=22` supported). (The orchestrator and agent both run as Node processes; in process mode the agent shares the orchestrator's host.)
 - Persistent disk for the SQLite database (`DATABASE_URL`). Most PaaS platforms offer this as a volume.
-- Claude Code on PATH: `npm install -g @anthropic-ai/claude-code`. The agent shells out to `claude` for every task.
+- [OpenCode](https://opencode.ai) on `PATH` (or pointed to via `KALOS_OPENCODE_BIN`). The agent shells out to `opencode` for every task, and the orchestrator uses it for automated PR reviews.
 - Recommended: install [mise](https://mise.jdx.dev) on the host (`curl https://mise.run | sh`). The agent reads the target repo's `.tool-versions` / `.nvmrc` / `go.mod` / `composer.json` and uses mise to provide the right node/go/php version when running tests. Without mise the agent falls back to whatever interpreters are already on PATH. Cache lives at `KALOS_TOOLCHAIN_DIR` (default `~/.local/share/kalos/mise`) and is shared across tasks.
 
-> Process mode means the host carries the full agent toolchain (node, mise, claude code, build-essential for any compiled languages) plus per-task workspace disk. Docker mode keeps the orchestrator host slim — the heavy stuff lives inside the per-task container instead.
+> Process mode means the host carries the full agent toolchain (node, mise, opencode, build-essential for any compiled languages) plus per-task workspace disk. Docker mode keeps the orchestrator host slim — the heavy stuff lives inside the per-task container instead.
 
 #### 1. Clone the repo
 
@@ -95,14 +95,19 @@ npm install
 npm run dev:orchestrator
 ```
 
-The first run drops you into an interactive setup wizard that prompts for your Anthropic key, default model, and GitHub App config, validates each against the live API, and writes the result to `.env` + the kalos database. Re-run the orchestrator after the wizard completes.
+The first run drops you into an interactive setup wizard that prompts for your AI provider (OpenCode / OpenCode Go, Anthropic, OpenAI, Google Gemini, OpenRouter, or an `opencode auth export --standalone` file), validates credentials live via `opencode models --standalone`, lets you choose a default model, configures your GitHub App, and writes the result to `.env` + the kalos database. Re-run the orchestrator after the wizard completes.
 
 If you'd rather skip the wizard, set `setup_complete=true` in the `settings` table and provide these env vars manually:
 
 ```env
 EXECUTOR=process
 
+# Provide the API key for your active model's provider (or KALOS_OPENCODE_AUTH_FILE)
 ANTHROPIC_API_KEY=sk-ant-...
+# OPENCODE_API_KEY=...
+# OPENAI_API_KEY=...
+# GOOGLE_GENERATIVE_AI_API_KEY=...
+# KALOS_OPENCODE_AUTH_FILE=opencode-auth.json
 
 GITHUB_APP_ID=
 GITHUB_APP_PRIVATE_KEY_PATH=kalos.pem   # path to the .pem file you downloaded
@@ -130,7 +135,7 @@ You should get `{"ok":true}`.
 
 `EXECUTOR=docker` runs each agent inside an isolated non-root Docker container (2048 MB default RAM cap configurable via `AGENT_MEMORY_MB`, `--cap-drop ALL`, `no-new-privileges`). Use this for team deployments or when you want stronger isolation.
 
-**Requires:** a Linux VPS with Docker daemon, and the `kalos-agent` image built or pulled. The agent image already includes pinned Claude Code (`@anthropic-ai/claude-code` installed globally), node 26, and pinned, checksum-verified mise.
+**Requires:** a Linux VPS with Docker daemon, and the `kalos-agent` image built or pulled. Both the orchestrator and agent images include a pinned, checksum-verified `opencode` release binary (`v2.4.5`) and Node 26; the agent image also includes `ripgrep` and pinned, checksum-verified `mise`.
 
 Pre-built images are published to GHCR at `ghcr.io/georgebuilds/kalos-orchestrator:latest` and `ghcr.io/georgebuilds/kalos-agent:latest` (plus semver tags on `v*` releases).
 
@@ -164,7 +169,7 @@ scp ~/Downloads/your-app.pem root@YOUR_SERVER_IP:/opt/kalos/kalos.pem
 bash /opt/kalos/deploy/setup.sh
 ```
 
-The script walks you through every environment variable interactively, pulls the published images, and starts the stack. Takes about two minutes.
+The script walks you through provider credentials (API key or `KALOS_OPENCODE_AUTH_FILE` mount) and every environment variable interactively, pulls the published images, and starts the stack. Takes about two minutes.
 
 #### 4. Verify
 
@@ -205,7 +210,7 @@ EXECUTOR=docker npm run dev:orchestrator
 
 ## Dashboard
 
-Visit `http://localhost:3000/` in a browser for a live read-only view of recent tasks, env-var health checks, and the active default model. Same `X-Api-Key` (passed via `?key=` on the URL or the `X-Api-Key` header) — gated by the same auth as the REST API.
+Visit `http://localhost:3000/` in a browser for a live read-only view of recent tasks, provider-aware env-var health checks, and the active default model. Same `X-Api-Key` (passed via `?key=` on the URL or the `X-Api-Key` header) — gated by the same auth as the REST API.
 
 ---
 
@@ -223,8 +228,8 @@ X-Api-Key: your-api-key
 {
   "repo": "owner/repo",
   "description": "Add input validation to the login form",
-  "baseBranch": "main",        // optional, defaults to "main"
-  "modelId": "opus-4.7"        // optional; defaults to repo override → global default
+  "baseBranch": "main",                        // optional, defaults to "main"
+  "modelId": "opencode-go/deepseek-v4.1-flash" // optional; defaults to repo override → global default
 }
 ```
 
@@ -275,15 +280,15 @@ curl -N -H "X-Api-Key: your-key" http://localhost:3000/tasks/01HXYZ.../logs
 ### Models & defaults
 
 ```http
-GET /models                              # list registry entries
-GET  /settings/default_model
-PUT  /settings/default_model             # body: { "modelId": "sonnet-4.6" }
-GET  /repos/:owner/:repo/settings        # per-repo override
-PUT  /repos/:owner/:repo/settings        # body: { "modelId": "opus-4.7" } or { "modelId": null }
+GET    /models                           # list curated multi-provider OpenCode registry entries
+GET    /settings/default_model
+PUT    /settings/default_model           # body: { "modelId": "anthropic/claude-sonnet-5-5" }
+GET    /repos/:owner/:repo/settings      # per-repo override
+PUT    /repos/:owner/:repo/settings      # body: { "modelId": "opencode-go/deepseek-v4.1-flash" } or { "modelId": null }
 DELETE /repos/:owner/:repo/settings
 ```
 
-Model precedence at dispatch: per-task `modelId` → per-repo override → global default → registry fallback (`sonnet-4.6`).
+Any syntactically valid OpenCode `provider/model[#variant]` identifier is accepted (legacy bare IDs such as `sonnet-4.6` are normalized automatically). Model precedence at dispatch: per-task `modelId` → per-repo override → global default → registry fallback (`anthropic/claude-sonnet-5-5`).
 
 ### GitHub webhook
 
@@ -291,13 +296,13 @@ Model precedence at dispatch: per-task `modelId` → per-repo override → globa
 POST /webhooks/github
 ```
 
-Handles `pull_request` events (triggers automatic PR review) and `check_run` events (triggers CI fix retry). Requires `GITHUB_WEBHOOK_SECRET`.
+Handles `pull_request` events (triggers automatic zero-tool OpenCode PR review) and `check_run` events (triggers CI fix retry). Requires `GITHUB_WEBHOOK_SECRET`.
 
 ---
 
 ## MCP server
 
-Kalos exposes its task management as an MCP server via Streamable HTTP at `/mcp`. Tools: `create_task`, `get_task`, `list_tasks` (with optional `status` filter), `cancel_task`, `get_task_logs`. See [AGENTS.md](./AGENTS.md) for the full schema and a Claude Desktop config snippet.
+Kalos exposes its task management as an MCP server via Streamable HTTP at `/mcp`. Tools: `create_task`, `get_task`, `list_tasks` (with optional `status` filter), `cancel_task`, `get_task_logs`. See [AGENTS.md](./AGENTS.md) for the full schema and an MCP client config snippet.
 
 ---
 
@@ -315,7 +320,11 @@ Kalos exposes its task management as an MCP server via Streamable HTTP at `/mcp`
 | `WORKER_POLL_INTERVAL_MS` | `2000` | How often the worker checks for pending tasks |
 | `TASK_TIMEOUT_MS` | `600000` | Per-task timeout in ms |
 | `CI_FIX_MAX_ATTEMPTS` | `3` | Max CI fix retries per task. Set to `0` to disable |
-| `ANTHROPIC_API_KEY` | — | Anthropic API key — passed to Claude Code as the agent loop's auth |
+| `OPENCODE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `CEREBRAS_API_KEY`, `FIREWORKS_API_KEY` | — | Direct provider API keys. Set the key matching your active model's provider; only the resolved task provider's credential is injected per run |
+| `KALOS_OPENCODE_AUTH_FILE` | — | Optional path to a `0600` JSON bundle created with `opencode auth export --standalone` (enables OpenCode Go and OAuth/subscription integrations in Docker and process modes) |
+| `KALOS_OPENCODE_BIN` | `opencode` | Optional path override for the `opencode` binary |
+| `KALOS_OPENCODE_CONFIG_CONTENT` | — | Optional inline OpenCode JSON config merged beneath Kalos's mandatory headless permission policy |
+| `KALOS_OPENCODE_CONFIG_FILE` | — | Optional file path to OpenCode JSON config merged beneath Kalos's mandatory headless permission policy |
 | `GITHUB_APP_ID` | — | GitHub App ID |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | `kalos.pem` | Path to the GitHub App private key PEM file |
 | `GITHUB_APP_PRIVATE_KEY` | — | Inline PEM string (alternative to path) |
@@ -342,9 +351,9 @@ For team or org deployments, increase `MAX_CONCURRENT_TASKS` to match your resou
 
 ## Security
 
-- **`EXECUTOR=process`:** the agent runs as the orchestrator's OS user with access to the host filesystem, though the orchestrator filters inherited environment variables through an explicit allowlist so orchestrator-only secrets (`KALOS_API_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY`) are not passed to agent child processes. Set `KALOS_API_KEY` and only accept tasks from repos you trust. Not suitable for multi-tenant use.
-- **`EXECUTOR=docker`:** containers run as non-root (`USER node`) with `--cap-drop ALL`, `no-new-privileges`, and a configurable memory limit (`AGENT_MEMORY_MB`, default 2048 MB). Credentials (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`) are injected via an ephemeral `0600` `/run/secrets/agent.json` file that the agent unlinks at startup rather than via container `Env`. The shared toolchain volume (`kalos-mise-cache`) is mounted read-only (`/cache/mise:ro`) so tasks cannot poison shared shims. Better isolation than process mode, but prompt injection could still exfiltrate data over the network.
-- Before invoking Claude Code, the agent strips `GITHUB_TOKEN` from `process.env` and scopes `ANTHROPIC_API_KEY` solely to the `claude` subprocess environment (alongside safe `PATH`/`HOME` variables). Claude cannot access `GITHUB_TOKEN` or orchestrator secrets.
+- **`EXECUTOR=process`:** the agent runs as the orchestrator's OS user with access to the host filesystem, though the orchestrator filters inherited environment variables through an explicit allowlist that excludes host `XDG_*` paths (preventing access to host `opencode.db` / `opencode.jsonc`) and all secrets (`KALOS_API_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY`, provider API keys). Per-task credentials are delivered via an ephemeral `0600` secret file (`KALOS_SECRETS_FILE`) unlinked on startup and cleanup. Set `KALOS_API_KEY` and only accept tasks from repos you trust. Not suitable for multi-tenant use.
+- **`EXECUTOR=docker`:** containers run as non-root (`USER node`) with `--cap-drop ALL`, `no-new-privileges`, and a configurable memory limit (`AGENT_MEMORY_MB`, default 2048 MB). Least-privilege per-provider credentials (`{ GITHUB_TOKEN, PROVIDER_ENV, OPENCODE_AUTH_EXPORT? }`) are injected via an ephemeral `0600` `/run/secrets/agent.json` file that the agent unlinks at startup rather than via container `Env`. The shared toolchain volume (`kalos-mise-cache`) is mounted read-only (`/cache/mise:ro`) so tasks cannot poison shared shims. Better isolation than process mode, but prompt injection could still exfiltrate data over the network.
+- **OpenCode isolation:** before invoking `opencode`, the agent strips `GITHUB_TOKEN`, `OPENCODE_AUTH_EXPORT`, and provider API keys from `process.env`, allocates isolated per-task `0700` `XDG_*` directories (cleaned up in `finally` and on `SIGTERM`), enforces `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_CONFIG_PROJECT_DISABLE=1`, `OPENCODE_DISABLE_AUTOUPDATE=1`, `OPENCODE_FILEWATCHER_DISABLE=1`, and an explicit `OPENCODE_CONFIG_CONTENT` permission policy, and scopes only the task provider's credentials to the `opencode` subprocess. OpenCode cannot access `GITHUB_TOKEN`, host OpenCode state, or orchestrator secrets. Automated PR reviews run zero-tool (`"permission": { "*": "deny" }`) in an empty ephemeral directory with diffs piped over `stdin`.
 - API key auth via `KALOS_API_KEY` (required by default), HMAC-SHA256 dashboard session cookies (never storing raw `KALOS_API_KEY`), and `/mcp` `Origin` validation + 64 KB request body cap
 - Webhook payloads validated with HMAC-SHA256 against `GITHUB_WEBHOOK_SECRET`
 - Rate limiting on task creation (REST `POST /tasks` and MCP `create_task`): 20 requests per client IP per minute

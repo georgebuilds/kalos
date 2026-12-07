@@ -9,45 +9,46 @@ Kalos is open to contributions! If you're planning a large change, please open a
 ```bash
 git clone https://github.com/georgebuilds/kalos
 cd kalos
-bun install
+npm install
 cp .env.example .env  # fill in your keys
 
-# Build agent image
+# Optional: build agent image (only needed for EXECUTOR=docker)
 make agent-image
 
 # Start orchestrator in dev mode (hot reload)
-bun --cwd packages/orchestrator --watch src/index.ts
+npm run dev:orchestrator
 ```
 
 ## Project structure
 
-- **`packages/orchestrator`** — HTTP server, task queue, SQLite DB, Docker client, and GitHub webhook handler. Receives events and dispatches agent containers.
-- **`packages/agent`** — Agent process that runs inside Docker. Clones the repo, runs the AI loop, commits changes, and opens a pull request.
+- **`packages/orchestrator`** — HTTP server, task queue, SQLite DB, Docker and child-process executors, MCP server, dashboard, setup wizard, and GitHub webhook handler (including headless zero-tool OpenCode PR reviews).
+- **`packages/agent`** — Per-task agent wrapper invoked in process or Docker mode. Clones the repo, primes mise, runs headless OpenCode (`opencode run --standalone`), commits changes, and opens a pull request.
+- **`packages/shared`** — Cross-package OpenCode model registry (`provider/model[#variant]`) and NDJSON stream parser.
 
 See `AGENTS.md` for the full architectural context.
 
 ## Making changes
 
 - Fork the repo and create a branch from `main`
-- Run `make typecheck` before pushing
-- Tests: `bun test` from root
+- Run `npm run typecheck` (or `make typecheck`) before pushing
+- Tests: `npm test` from root
 - Open a PR — CI must pass before merge
 
 ## What we're looking for
 
 - Bug fixes
-- New LLM provider support
-- Agent tool improvements
+- Curated OpenCode model catalog additions
+- Agent workflow and executor improvements
 - Documentation improvements
 
 ## What to discuss first (open an issue)
 
 - New features
 - Breaking API changes
-- Changes to the agent system prompt
+- Changes to OpenCode invocation flags or PR review prompts
 
 ## Code style
 
 - TypeScript strict mode, no `any`
-- Prettier defaults (run `bun run format` to auto-fix, `bun run format:check` to verify)
+- Prettier defaults (run `npm run format` to auto-fix, `npm run format:check` to verify)
 - No new runtime dependencies without discussion

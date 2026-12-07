@@ -7,5 +7,5 @@ coverage/
 .env
 kalos.pem
 data/
-.claude/settings.local.json
+.opencode/
 orca.yaml
