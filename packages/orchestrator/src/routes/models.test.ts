@@ -9,12 +9,23 @@ describe('GET /', () => {
   test('returns the registry as JSON', async () => {
     const res = await modelsRouter.request('/')
     expect(res.status).toBe(200)
-    const body = (await res.json()) as Array<{ id: string; slug: string }>
+    const body = (await res.json()) as Array<{
+      id: string
+      slug: string
+      provider: string
+      tier: string
+      providerEnvVar: string
+      current: boolean
+    }>
     expect(Array.isArray(body)).toBe(true)
     expect(body.length).toBeGreaterThan(0)
     for (const m of body) {
       expect(typeof m.id).toBe('string')
-      expect(typeof m.slug).toBe('string')
+      expect(m.slug).toBe(m.id)
+      expect(typeof m.provider).toBe('string')
+      expect(['frontier', 'standard', 'fast']).toContain(m.tier)
+      expect(typeof m.providerEnvVar).toBe('string')
+      expect(typeof m.current).toBe('boolean')
     }
   })
 

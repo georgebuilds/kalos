@@ -320,4 +320,52 @@ describe('MCP tools and rate limiting', () => {
     expect(mockCancelTask).toHaveBeenCalledWith('t-1')
     expect((await parseMcpResponse(cancelRes)).result.isError).toBeUndefined()
   })
+
+  test('create_task normalizes legacy modelId, accepts provider/model#variant, and rejects malformed IDs', async () => {
+    const legacyRes = await mcpPost({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'create_task',
+        arguments: { repo: 'owner/repo', description: 'legacy', modelId: 'haiku-4' },
+      },
+    })
+    expect((await parseMcpResponse(legacyRes)).result.isError).toBeUndefined()
+    expect((mockInsertTask.mock.calls[0]![0] as { modelId: string | null }).modelId).toBe(
+      'anthropic/claude-haiku-4-5',
+    )
+
+    const variantRes = await mcpPost({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'create_task',
+        arguments: {
+          repo: 'owner/repo',
+          description: 'variant',
+          modelId: 'openrouter/anthropic/claude-sonnet-4-6:nitro#fast',
+        },
+      },
+    })
+    expect((await parseMcpResponse(variantRes)).result.isError).toBeUndefined()
+    expect((mockInsertTask.mock.calls[1]![0] as { modelId: string | null }).modelId).toBe(
+      'openrouter/anthropic/claude-sonnet-4-6:nitro#fast',
+    )
+
+    const badRes = await mcpPost({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'create_task',
+        arguments: { repo: 'owner/repo', description: 'bad', modelId: '../evil/model' },
+      },
+    })
+    const badBody = await parseMcpResponse(badRes)
+    expect(badBody.result.isError).toBe(true)
+    expect(badBody.result.content[0].text).toContain('Invalid modelId')
+    expect(mockInsertTask).toHaveBeenCalledTimes(2)
+  })
 })

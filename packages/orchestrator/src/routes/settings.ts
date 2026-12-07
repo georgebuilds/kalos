@@ -1,13 +1,14 @@
 import { Hono } from 'hono'
 import { getDefaultModelId, setDefaultModelId } from '../db/index.js'
-import { getModel } from '@kalos/shared/models'
+import { getModel, normalizeModelId, parseOpenCodeModelId } from '@kalos/shared/models'
 import { apiKeyMiddleware } from '../auth.js'
 
 export const settingsRouter = new Hono()
 settingsRouter.use('*', apiKeyMiddleware)
 
 settingsRouter.get('/default_model', (c) => {
-  const id = getDefaultModelId()
+  const raw = getDefaultModelId()
+  const id = raw ? normalizeModelId(raw) : null
   return c.json({ modelId: id, model: id ? (getModel(id) ?? null) : null })
 })
 
@@ -22,9 +23,10 @@ settingsRouter.put('/default_model', async (c) => {
   if (!b || typeof b.modelId !== 'string' || !b.modelId) {
     return c.json({ error: 'modelId is required' }, 400)
   }
-  if (!getModel(b.modelId)) {
-    return c.json({ error: `Unknown modelId: ${b.modelId}` }, 400)
+  const parsed = parseOpenCodeModelId(b.modelId)
+  if (!parsed) {
+    return c.json({ error: `Invalid modelId: ${b.modelId}` }, 400)
   }
-  setDefaultModelId(b.modelId)
-  return c.json({ modelId: b.modelId })
+  setDefaultModelId(parsed.id)
+  return c.json({ modelId: parsed.id })
 })

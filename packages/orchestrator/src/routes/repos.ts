@@ -5,7 +5,7 @@ import {
   clearRepoSettings,
   listRepoSettings,
 } from '../db/index.js'
-import { getModel } from '@kalos/shared/models'
+import { normalizeModelId, parseOpenCodeModelId } from '@kalos/shared/models'
 import { apiKeyMiddleware } from '../auth.js'
 
 export const reposRouter = new Hono()
@@ -23,14 +23,23 @@ function repoFromParams(c: { req: { param: (k: string) => string } }): string | 
 }
 
 reposRouter.get('/', (c) => {
-  return c.json(listRepoSettings())
+  return c.json(
+    listRepoSettings().map((r) => ({
+      repo: r.repo,
+      modelId: r.modelId ? normalizeModelId(r.modelId) : null,
+    })),
+  )
 })
 
 reposRouter.get('/:owner/:repo/settings', (c) => {
   const repo = repoFromParams(c)
   if (!repo) return c.json({ error: 'Invalid repo path' }, 400)
   const settings = getRepoSettings(repo)
-  return c.json(settings ?? { repo, modelId: null })
+  if (!settings) return c.json({ repo, modelId: null })
+  return c.json({
+    repo: settings.repo,
+    modelId: settings.modelId ? normalizeModelId(settings.modelId) : null,
+  })
 })
 
 reposRouter.put('/:owner/:repo/settings', async (c) => {
@@ -44,14 +53,19 @@ reposRouter.put('/:owner/:repo/settings', async (c) => {
   }
   const b = body as Record<string, unknown> | null
   if (!b) return c.json({ error: 'Invalid body' }, 400)
-  if (b.modelId !== null && (typeof b.modelId !== 'string' || !b.modelId)) {
-    return c.json({ error: 'modelId must be a non-empty string or null' }, 400)
+  let modelId: string | null = null
+  if (b.modelId !== null) {
+    if (typeof b.modelId !== 'string' || !b.modelId) {
+      return c.json({ error: 'modelId must be a non-empty string or null' }, 400)
+    }
+    const parsed = parseOpenCodeModelId(b.modelId)
+    if (!parsed) {
+      return c.json({ error: `Invalid modelId: ${b.modelId}` }, 400)
+    }
+    modelId = parsed.id
   }
-  if (b.modelId !== null && !getModel(b.modelId as string)) {
-    return c.json({ error: `Unknown modelId: ${b.modelId}` }, 400)
-  }
-  setRepoModelId(repo, (b.modelId as string | null) ?? null)
-  return c.json({ repo, modelId: (b.modelId as string | null) ?? null })
+  setRepoModelId(repo, modelId)
+  return c.json({ repo, modelId })
 })
 
 reposRouter.delete('/:owner/:repo/settings', (c) => {

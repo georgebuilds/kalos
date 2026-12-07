@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { LEGACY_MODEL_ID_MAP } from '@kalos/shared/models'
 import { config } from '../config.js'
 
 const dbPath = config.databaseUrl
@@ -81,6 +82,50 @@ try {
 try {
   db.exec('ALTER TABLE tasks ADD COLUMN model_id TEXT')
 } catch {}
+
+export const OPENCODE_MODEL_IDS_MIGRATION_KEY = 'migration_opencode_model_ids_v1'
+
+/**
+ * Idempotently rewrite legacy bare Kalos model IDs (e.g. `sonnet-4.6`,
+ * `sonnet-4.5`, `haiku-4`) to canonical OpenCode `provider/model` identifiers
+ * across `settings` (`default_model_id`), `repo_settings.model_id`, and all
+ * `tasks.model_id` rows inside a single transaction.
+ */
+export function migrateLegacyModelIds(database: Database.Database = db): boolean {
+  const runMigration = database.transaction((): boolean => {
+    const applied = database
+      .prepare(`SELECT value FROM settings WHERE key = ?`)
+      .get(OPENCODE_MODEL_IDS_MIGRATION_KEY) as { value: string } | undefined
+    if (applied) return false
+
+    const updateDefaultModel = database.prepare(
+      `UPDATE settings SET value = ? WHERE key = 'default_model_id' AND value = ?`,
+    )
+    const updateRepoSettings = database.prepare(
+      `UPDATE repo_settings SET model_id = ? WHERE model_id = ?`,
+    )
+    const updateTasks = database.prepare(`UPDATE tasks SET model_id = ? WHERE model_id = ?`)
+
+    for (const [legacyId, canonicalId] of Object.entries(LEGACY_MODEL_ID_MAP)) {
+      updateDefaultModel.run(canonicalId, legacyId)
+      updateRepoSettings.run(canonicalId, legacyId)
+      updateTasks.run(canonicalId, legacyId)
+    }
+
+    database
+      .prepare(
+        `INSERT INTO settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(OPENCODE_MODEL_IDS_MIGRATION_KEY, new Date().toISOString())
+
+    return true
+  })
+
+  return runMigration()
+}
+
+migrateLegacyModelIds()
 
 const LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 

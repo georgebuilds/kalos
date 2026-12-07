@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3'
 import { describe, test, expect } from 'vitest'
 
 // Vitest scopes vi.mock() per-file, so we don't need to restore module mocks here.
@@ -27,6 +28,8 @@ const {
   listRepoSettings,
   getDefaultModelId,
   setDefaultModelId,
+  migrateLegacyModelIds,
+  OPENCODE_MODEL_IDS_MIGRATION_KEY,
 } = await import('./index.js')
 
 describe('insertTask / getTask', () => {
@@ -320,5 +323,150 @@ describe('repo settings', () => {
     const repos = all.map((r) => r.repo)
     expect(repos[0]).toBe('aaa/early')
     expect(repos[repos.length - 1]).toBe('zzz/late')
+  })
+})
+
+describe('migrateLegacyModelIds', () => {
+  function createLegacyDb(): Database.Database {
+    const testDb = new Database(':memory:')
+    testDb.exec(`
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE repo_settings (repo TEXT PRIMARY KEY, model_id TEXT);
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        base_branch TEXT NOT NULL DEFAULT 'main',
+        description TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        model_id TEXT
+      );
+    `)
+    return testDb
+  }
+
+  test('startup DB automatically applies migration_opencode_model_ids_v1', () => {
+    expect(getSetting(OPENCODE_MODEL_IDS_MIGRATION_KEY)).not.toBeNull()
+  })
+
+  test('rewrites all 6 legacy model IDs across settings, repo_settings, and tasks (all statuses) while preserving canonical and null rows', () => {
+    const testDb = createLegacyDb()
+    try {
+      const now = Date.now()
+      testDb
+        .prepare(`INSERT INTO settings (key, value) VALUES (?, ?)`)
+        .run('default_model_id', 'sonnet-4.5')
+      testDb.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)`).run('other_key', 'haiku-4')
+
+      const insertRepo = testDb.prepare(`INSERT INTO repo_settings (repo, model_id) VALUES (?, ?)`)
+      insertRepo.run('org/r1', 'opus-4.7')
+      insertRepo.run('org/r2', 'sonnet-4.6')
+      insertRepo.run('org/r3', 'haiku-4.5')
+      insertRepo.run('org/r4', 'opus-4.6')
+      insertRepo.run('org/r5', 'sonnet-4.5')
+      insertRepo.run('org/r6', 'haiku-4')
+      insertRepo.run('org/canonical', 'openai/gpt-6.2-sol#high')
+      insertRepo.run('org/null-repo', null)
+
+      const insertTaskStmt = testDb.prepare(
+        `INSERT INTO tasks (id, repo, description, status, created_at, updated_at, model_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      insertTaskStmt.run('t1', 'org/r1', 'd', 'pending', now, now, 'opus-4.7')
+      insertTaskStmt.run('t2', 'org/r2', 'd', 'running', now, now, 'sonnet-4.6')
+      insertTaskStmt.run('t3', 'org/r3', 'd', 'completed', now, now, 'haiku-4.5')
+      insertTaskStmt.run('t4', 'org/r4', 'd', 'failed', now, now, 'opus-4.6')
+      insertTaskStmt.run('t5', 'org/r5', 'd', 'completed', now, now, 'sonnet-4.5')
+      insertTaskStmt.run('t6', 'org/r6', 'd', 'cancelled', now, now, 'haiku-4')
+      insertTaskStmt.run(
+        't7',
+        'org/c',
+        'd',
+        'completed',
+        now,
+        now,
+        'opencode-go/deepseek-v4.1-flash',
+      )
+      insertTaskStmt.run('t8', 'org/n', 'd', 'pending', now, now, null)
+
+      expect(migrateLegacyModelIds(testDb)).toBe(true)
+
+      const getSettingVal = (k: string) =>
+        (
+          testDb.prepare(`SELECT value FROM settings WHERE key = ?`).get(k) as
+            { value: string } | undefined
+        )?.value ?? null
+      expect(getSettingVal('default_model_id')).toBe('anthropic/claude-sonnet-4-6')
+      // Unrelated settings keys must not be touched.
+      expect(getSettingVal('other_key')).toBe('haiku-4')
+      expect(getSettingVal(OPENCODE_MODEL_IDS_MIGRATION_KEY)).not.toBeNull()
+
+      const repoRows = testDb
+        .prepare(`SELECT repo, model_id FROM repo_settings ORDER BY repo`)
+        .all() as Array<{ repo: string; model_id: string | null }>
+      expect(repoRows).toEqual([
+        { repo: 'org/canonical', model_id: 'openai/gpt-6.2-sol#high' },
+        { repo: 'org/null-repo', model_id: null },
+        { repo: 'org/r1', model_id: 'anthropic/claude-opus-4-7' },
+        { repo: 'org/r2', model_id: 'anthropic/claude-sonnet-4-6' },
+        { repo: 'org/r3', model_id: 'anthropic/claude-haiku-4-5' },
+        { repo: 'org/r4', model_id: 'anthropic/claude-opus-4-6' },
+        { repo: 'org/r5', model_id: 'anthropic/claude-sonnet-4-6' },
+        { repo: 'org/r6', model_id: 'anthropic/claude-haiku-4-5' },
+      ])
+
+      const taskRows = testDb.prepare(`SELECT id, model_id FROM tasks ORDER BY id`).all() as Array<{
+        id: string
+        model_id: string | null
+      }>
+      expect(taskRows).toEqual([
+        { id: 't1', model_id: 'anthropic/claude-opus-4-7' },
+        { id: 't2', model_id: 'anthropic/claude-sonnet-4-6' },
+        { id: 't3', model_id: 'anthropic/claude-haiku-4-5' },
+        { id: 't4', model_id: 'anthropic/claude-opus-4-6' },
+        { id: 't5', model_id: 'anthropic/claude-sonnet-4-6' },
+        { id: 't6', model_id: 'anthropic/claude-haiku-4-5' },
+        { id: 't7', model_id: 'opencode-go/deepseek-v4.1-flash' },
+        { id: 't8', model_id: null },
+      ])
+    } finally {
+      testDb.close()
+    }
+  })
+
+  test('is idempotent and skips re-execution once migration_opencode_model_ids_v1 is set', () => {
+    const testDb = createLegacyDb()
+    try {
+      testDb
+        .prepare(`INSERT INTO settings (key, value) VALUES (?, ?)`)
+        .run('default_model_id', 'haiku-4')
+
+      expect(migrateLegacyModelIds(testDb)).toBe(true)
+      const firstSentinel = (
+        testDb
+          .prepare(`SELECT value FROM settings WHERE key = ?`)
+          .get(OPENCODE_MODEL_IDS_MIGRATION_KEY) as { value: string }
+      ).value
+
+      // Manually insert a legacy value after migration ran; second call must be a no-op.
+      testDb
+        .prepare(`INSERT INTO repo_settings (repo, model_id) VALUES (?, ?)`)
+        .run('org/after', 'opus-4.7')
+      expect(migrateLegacyModelIds(testDb)).toBe(false)
+
+      const secondSentinel = (
+        testDb
+          .prepare(`SELECT value FROM settings WHERE key = ?`)
+          .get(OPENCODE_MODEL_IDS_MIGRATION_KEY) as { value: string }
+      ).value
+      expect(secondSentinel).toBe(firstSentinel)
+
+      const row = testDb
+        .prepare(`SELECT model_id FROM repo_settings WHERE repo = ?`)
+        .get('org/after') as { model_id: string }
+      expect(row.model_id).toBe('opus-4.7')
+    } finally {
+      testDb.close()
+    }
   })
 })

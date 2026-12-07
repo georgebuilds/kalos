@@ -18,17 +18,17 @@ All task, model, settings, and repository routes require `X-Api-Key` when `KALOS
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/tasks` | Queue a task (`{ repo, description, baseBranch?, modelId? }`) and return `{ id }` (`201`). Rate-limited per client IP. |
+| `POST` | `/tasks` | Queue a task (`{ repo, description, baseBranch?, modelId? }`) and return `{ id }` (`201`). Rate-limited per client IP; validates and normalizes `modelId` as `provider/model[#variant]` (including legacy bare IDs). |
 | `GET` | `/tasks` | List recent tasks (`?status=pending,running&limit=50`). |
 | `GET` | `/tasks/:id` | Fetch a single task record. |
 | `POST` | `/tasks/:id/cancel` | Cancel a `pending` or `running` task (`409` if already terminal). |
 | `GET` | `/tasks/:id/logs` | Stream task logs over Server-Sent Events (`event: done` on completion). |
-| `GET` | `/models` | List available Anthropic models from `@kalos/shared/models`. |
-| `GET` | `/settings/default_model` | Read the global default model ID. |
-| `PUT` | `/settings/default_model` | Update the global default model ID (`{ modelId }`). |
+| `GET` | `/models` | List curated multi-provider OpenCode models from `@kalos/shared/models` (`id`, `label`, `slug`, `provider`, `tier`, `providerEnvVar`, `current`). |
+| `GET` | `/settings/default_model` | Read the normalized global default model ID and matching catalog entry (if cataloged). |
+| `PUT` | `/settings/default_model` | Update the global default model ID (`{ modelId }`); accepts any syntactically valid `provider/model[#variant]` string and normalizes legacy bare IDs. |
 | `GET` | `/repos` | List repositories with per-repo overrides. |
 | `GET` | `/repos/:owner/:repo/settings` | Read per-repo override settings. |
-| `PUT` | `/repos/:owner/:repo/settings` | Set or clear (`{ modelId: null }`) a per-repo model override. |
+| `PUT` | `/repos/:owner/:repo/settings` | Set or clear (`{ modelId: null }`) a per-repo model override; validates `provider/model[#variant]` and normalizes legacy bare IDs. |
 | `DELETE` | `/repos/:owner/:repo/settings` | Delete a per-repo settings row. |
 | `POST` | `/webhooks/github` | Signed GitHub webhook handler (`pull_request` review, `check_run` CI-fix retry). |
 | `GET` | `/health` | Unauthenticated liveness probe returning `{"ok":true}`. |
@@ -39,7 +39,7 @@ Kalos implements the Streamable HTTP MCP specification (`2025-03-26`) in statele
 
 Exposed tools:
 
-- `create_task`: Validates `repo`, `description`, optional `baseBranch`, and optional `modelId`, enforces the shared task-creation rate limit, and queues the task.
+- `create_task`: Validates `repo`, `description`, optional `baseBranch`, and optional `modelId` (`provider/model[#variant]` with legacy bare ID normalization), enforces the shared task-creation rate limit, and queues the task.
 - `get_task`: Returns full JSON task details by `id`.
 - `list_tasks`: Lists recent tasks with optional `status` array filter and `limit` (1 to 100).
 - `cancel_task`: Cancels a `pending` or `running` task and returns `{ id, status }`.
