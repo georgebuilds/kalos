@@ -14,7 +14,7 @@ x-knopher:
 
 # kalos Knowledge Bundle
 
-Authoritative repository documentation for `kalos`, a self-hosted coding-agent orchestrator built on Node 26, Hono, SQLite (`better-sqlite3`), and headless Claude Code.
+Authoritative repository documentation for `kalos`, a self-hosted coding-agent orchestrator built on Node 26, Hono, SQLite (`better-sqlite3`), and headless OpenCode.
 
 - [Activity Log](log.md)
 

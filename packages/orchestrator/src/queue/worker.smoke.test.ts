@@ -5,7 +5,7 @@
  *   POST /tasks  →  dispatchTask  →  executor.run  →  monitorTask  →  status updates
  *
  * Catches wiring regressions (route → DB → worker → executor → status writeback)
- * without needing real claude / git / github credentials.
+ * without needing real opencode / git / github credentials.
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
