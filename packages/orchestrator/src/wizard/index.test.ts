@@ -1,11 +1,21 @@
 import { describe, test, expect, afterEach } from 'vitest'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   WIZARD_PROVIDERS,
   buildWizardModelOptions,
+  resolveAuthExportFilePath,
   validateCredentialsWithOpenCode,
+  writeEnv,
 } from './index.js'
 
 const tmpDirs: string[] = []
@@ -149,5 +159,27 @@ if (args[0] === 'models') {
       'openrouter/anthropic/claude-sonnet-5-5',
       'openrouter/openai/gpt-6.2-sol',
     ])
+  })
+
+  test('writeEnv writes .env with 0600 permissions and tightens pre-existing looser files', () => {
+    const dir = makeTempDir()
+    const envPath = join(dir, '.env')
+    writeFileSync(envPath, 'OLD_KEY=1\nKALOS_API_KEY=old\n', { mode: 0o644 })
+    chmodSync(envPath, 0o644)
+
+    writeEnv({ KALOS_API_KEY: 'new-secret', OPENAI_API_KEY: 'sk-test' }, envPath)
+
+    expect(statSync(envPath).mode & 0o777).toBe(0o600)
+    const content = readFileSync(envPath, 'utf8')
+    expect(content).toContain('OLD_KEY=1')
+    expect(content).toContain('KALOS_API_KEY=new-secret')
+    expect(content).toContain('OPENAI_API_KEY=sk-test')
+    expect(content).not.toContain('KALOS_API_KEY=old')
+  })
+
+  test('resolveAuthExportFilePath rejects empty or whitespace-only paths', () => {
+    expect(() => resolveAuthExportFilePath('')).toThrow(/cannot be empty/)
+    expect(() => resolveAuthExportFilePath('   ')).toThrow(/cannot be empty/)
+    expect(resolveAuthExportFilePath('/tmp/opencode-auth.json')).toBe('/tmp/opencode-auth.json')
   })
 })

@@ -1,3 +1,4 @@
+import './load-env.js'
 import { Hono } from 'hono'
 import { serve } from '@hono/node-server'
 import { spawnSync } from 'node:child_process'
@@ -11,11 +12,21 @@ import { reposRouter } from './routes/repos.js'
 import { mcpRouter } from './mcp/router.js'
 import { reconcileOnStartup } from './queue/reconcile.js'
 import { startWorker, stopWorker } from './queue/worker.js'
-import { isSetupComplete } from './db/index.js'
+import { isSetupComplete, setSetting } from './db/index.js'
+import { ensureSetupReady } from './startup.js'
 import { runWizard } from './wizard/index.js'
 
-if (!isSetupComplete()) {
-  await runWizard()
+try {
+  await ensureSetupReady({
+    isTTY: Boolean(process.stdin.isTTY),
+    isSetupComplete,
+    markSetupComplete: () => setSetting('setup_complete', 'true'),
+    runWizard,
+  })
+} catch (err) {
+  const msg = err instanceof Error ? err.message : String(err)
+  console.error(`[orchestrator] ${msg}`)
+  process.exit(1)
 }
 
 // Secure-by-default: refuse to start without KALOS_API_KEY. The wizard always

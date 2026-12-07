@@ -50,6 +50,15 @@ else
 fi
 
 # ── PEM file ────────────────────────────────────────────────────────────────
+fix_container_secret_perms() {
+  local target="$1"
+  chmod 600 "${target}"
+  # The orchestrator container runs as USER node (UID/GID 1000).
+  if [[ "$(id -u)" -eq 0 ]]; then
+    chown 1000:1000 "${target}"
+  fi
+}
+
 echo ""
 info "GitHub App private key"
 echo "  Upload your .pem file to this server now if you haven't already:"
@@ -57,7 +66,7 @@ echo "  scp ~/Downloads/your-app.pem root@\$(hostname -I | awk '{print \$1}'):${
 echo ""
 read -rp "Press Enter once kalos.pem is in place, or Ctrl-C to abort..."
 [[ -f "${REPO_ROOT}/kalos.pem" ]] || die "kalos.pem not found at ${REPO_ROOT}/kalos.pem"
-chmod 600 "${REPO_ROOT}/kalos.pem"
+fix_container_secret_perms "${REPO_ROOT}/kalos.pem"
 ok "kalos.pem found"
 
 # ── AI Provider ─────────────────────────────────────────────────────────────
@@ -73,26 +82,32 @@ echo ""
 prompt PROVIDER_CHOICE "Select provider [1-6]" "2"
 
 PROVIDER_ENV_LINE=""
+DEFAULT_MODEL_ID=""
 case "${PROVIDER_CHOICE}" in
   1)
     prompt_secret OPENCODE_API_KEY "OpenCode API key"
     PROVIDER_ENV_LINE="OPENCODE_API_KEY=${OPENCODE_API_KEY}"
+    DEFAULT_MODEL_ID="opencode-go/deepseek-v4.1-flash"
     ;;
   2)
     prompt_secret ANTHROPIC_API_KEY "Anthropic API key (sk-ant-...)"
     PROVIDER_ENV_LINE="ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
+    DEFAULT_MODEL_ID="anthropic/claude-sonnet-5-5"
     ;;
   3)
     prompt_secret OPENAI_API_KEY "OpenAI API key (sk-...)"
     PROVIDER_ENV_LINE="OPENAI_API_KEY=${OPENAI_API_KEY}"
+    DEFAULT_MODEL_ID="openai/gpt-6.2-sol"
     ;;
   4)
     prompt_secret GOOGLE_GENERATIVE_AI_API_KEY "Google Gemini API key"
     PROVIDER_ENV_LINE="GOOGLE_GENERATIVE_AI_API_KEY=${GOOGLE_GENERATIVE_AI_API_KEY}"
+    DEFAULT_MODEL_ID="google/gemini-4-hydrogen"
     ;;
   5)
     prompt_secret OPENROUTER_API_KEY "OpenRouter API key (sk-or-...)"
     PROVIDER_ENV_LINE="OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
+    prompt DEFAULT_MODEL_ID "Default model ID (e.g. openrouter/anthropic/claude-sonnet-5-5, blank to configure later)" ""
     ;;
   6)
     echo "  Upload your auth export JSON (opencode auth export --standalone > opencode-auth.json):"
@@ -100,9 +115,10 @@ case "${PROVIDER_CHOICE}" in
     echo ""
     read -rp "Press Enter once opencode-auth.json is in place, or Ctrl-C to abort..."
     [[ -f "${REPO_ROOT}/opencode-auth.json" ]] || die "opencode-auth.json not found at ${REPO_ROOT}/opencode-auth.json"
-    chmod 600 "${REPO_ROOT}/opencode-auth.json"
+    fix_container_secret_perms "${REPO_ROOT}/opencode-auth.json"
     ok "opencode-auth.json found (uncomment ./opencode-auth.json volume in deploy/docker-compose.yml)"
     PROVIDER_ENV_LINE="KALOS_OPENCODE_AUTH_FILE=/app/opencode-auth.json"
+    prompt DEFAULT_MODEL_ID "Default model ID (e.g. opencode-go/deepseek-v4.1-flash, blank to configure later)" ""
     ;;
   *)
     die "Invalid provider choice: ${PROVIDER_CHOICE}"
@@ -164,6 +180,28 @@ ok "Images pulled"
 info "Starting Kalos..."
 docker compose -f "${REPO_ROOT}/deploy/docker-compose.yml" up -d
 ok "Kalos is running"
+
+if [[ -n "${DEFAULT_MODEL_ID}" ]]; then
+  info "Setting default model to ${DEFAULT_MODEL_ID}..."
+  ready=0
+  for _ in $(seq 1 30); do
+    if curl -fsS http://localhost:3000/health >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "${ready}" -eq 1 ]] && curl -fsS -X PUT \
+    -H "Content-Type: application/json" \
+    -H "X-Api-Key: ${KALOS_API_KEY}" \
+    -d "{\"modelId\":\"${DEFAULT_MODEL_ID}\"}" \
+    http://localhost:3000/settings/default_model >/dev/null; then
+    ok "Default model set to ${DEFAULT_MODEL_ID}"
+  else
+    warn "Could not set default model automatically. Once Kalos is healthy, run:"
+    echo "  curl -X PUT -H \"Content-Type: application/json\" -H \"X-Api-Key: ${KALOS_API_KEY}\" -d '{\"modelId\":\"${DEFAULT_MODEL_ID}\"}' http://localhost:3000/settings/default_model"
+  fi
+fi
 
 echo ""
 echo -e "${GREEN}All done!${NC}"
