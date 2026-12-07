@@ -18,7 +18,7 @@ Both `docker-compose.yml` (local build) and `deploy/docker-compose.yml` (publish
 
 - **Non-root Docker socket access**: Because the orchestrator container runs as `USER node`, ensure the container can access `/var/run/docker.sock` on the host (for example by configuring `group_add` with the host `docker` group GID in Compose overrides when the socket is owned by `root:docker`).
 - **Persistent state**: Mount `kalos-data` at `/app/packages/orchestrator/data` (owned by `node:node` in the image) for `kalos.db`, and mount `./kalos.pem` read-only at `/app/kalos.pem:ro`.
-- **Container images and GHCR tags**: Both `packages/orchestrator/Dockerfile` and `packages/agent/Dockerfile` build on `node:26-slim` (`packages/orchestrator/Dockerfile` installs with `npm ci --ignore-scripts` so `better-sqlite3@13` uses its bundled N-API prebuilds without a native C++ toolchain in the slim image). `.github/workflows/publish.yml` builds multi-arch (`linux/amd64`, `linux/arm64`) images for `ghcr.io/georgebuilds/kalos-orchestrator` and `ghcr.io/georgebuilds/kalos-agent` on pushes to `main` (`latest`, `sha-<short>`) and `v*` git tags (`{{version}}`, `{{major}}.{{minor}}`, `latest`, `sha-<short>`), using top-level `permissions: {}` with job-scoped `packages: write` and `contents: read`.
+- **Container images and GHCR tags**: Both `packages/orchestrator/Dockerfile` and `packages/agent/Dockerfile` build on `node:26-slim` (`packages/orchestrator/Dockerfile` installs with `npm ci --ignore-scripts` so `better-sqlite3@13` uses its bundled N-API prebuilds without a native C++ toolchain in the slim image, while `packages/agent/Dockerfile` bundles system `ripgrep` plus pinned, SHA-256-verified `mise` and `opencode` `v2.4.5` release binaries for `amd64` and `arm64`). `.github/workflows/publish.yml` builds multi-arch (`linux/amd64`, `linux/arm64`) images for `ghcr.io/georgebuilds/kalos-orchestrator` and `ghcr.io/georgebuilds/kalos-agent` on pushes to `main` (`latest`, `sha-<short>`) and `v*` git tags (`{{version}}`, `{{major}}.{{minor}}`, `latest`, `sha-<short>`), using top-level `permissions: {}` with job-scoped `packages: write` and `contents: read`.
 
 ## Key Configuration
 
@@ -29,6 +29,8 @@ Both `docker-compose.yml` (local build) and `deploy/docker-compose.yml` (publish
 | `KALOS_API_KEY` | required | Refuses to boot without it unless `KALOS_ALLOW_OPEN=true`. |
 | `KALOS_TRUST_PROXY` | `false` | Enables `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Secure` dashboard cookies behind TLS proxies. |
 | `KALOS_TOOLCHAIN_VOLUME` | `kalos-mise-cache` | Named Docker volume mounted at `/cache/mise:ro`. |
+| `KALOS_OPENCODE_BIN` | `opencode` | Optional path override for the `opencode` binary invoked by `packages/agent`. |
+| `KALOS_SECRETS_FILE` | `/run/secrets/agent.json` | Optional per-task ephemeral secret JSON file path read and immediately unlinked by `packages/agent`. |
 | `CI_FIX_MAX_ATTEMPTS` | `3` | Set to `0` to disable automatic CI failure retries. |
 
 ## Verification, CI, and Git Worktrees
