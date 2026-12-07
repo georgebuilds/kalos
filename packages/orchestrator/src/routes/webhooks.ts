@@ -11,11 +11,11 @@ type CheckRunPayload = {
     name: string
     conclusion: string | null
     html_url: string
-    output: {
-      title: string | null
-      summary: string | null
-      text: string | null
-    }
+    output?: {
+      title?: string | null
+      summary?: string | null
+      text?: string | null
+    } | null
     check_suite: {
       head_branch: string
     }
@@ -30,6 +30,13 @@ function isCheckRunPayload(p: Record<string, unknown>): p is CheckRunPayload {
   const cr = p.check_run
   if (cr === null || typeof cr !== 'object') return false
   const crObj = cr as Record<string, unknown>
+  if (typeof crObj.name !== 'string' || typeof crObj.html_url !== 'string') return false
+  if (
+    crObj.output !== undefined &&
+    crObj.output !== null &&
+    (typeof crObj.output !== 'object' || Array.isArray(crObj.output))
+  )
+    return false
   if (crObj.check_suite === null || typeof crObj.check_suite !== 'object') return false
   const suite = crObj.check_suite as Record<string, unknown>
   if (typeof suite.head_branch !== 'string') return false
@@ -63,6 +70,10 @@ function isPullRequestPayload(payload: Record<string, unknown>): payload is Pull
   if (head === null || typeof head !== 'object') return false
   const headObj = head as Record<string, unknown>
   if (typeof headObj.sha !== 'string' || typeof headObj.ref !== 'string') return false
+  const base = prObj.base
+  if (base === null || typeof base !== 'object') return false
+  const baseObj = base as Record<string, unknown>
+  if (typeof baseObj.ref !== 'string') return false
   if (
     repo === null ||
     typeof repo !== 'object' ||

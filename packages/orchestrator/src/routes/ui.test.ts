@@ -120,6 +120,23 @@ describe('dashboard HMAC session cookie', () => {
     const res = await uiRouter.request('http://localhost:3000/?key=wrong')
     expect(res.status).toBe(401)
   })
+
+  test('rejects malformed percent-encoded kalos_session cookie with 401 instead of 500', async () => {
+    process.env.KALOS_API_KEY = 'secret-key'
+    const res = await uiRouter.request('http://localhost:3000/ui/data', {
+      headers: { Cookie: 'kalos_session=%ZZ' },
+    })
+    expect(res.status).toBe(401)
+  })
+
+  test('serves dashboard bundle with live patching for default model, system env panel, and failed task error text', async () => {
+    const res = await uiRouter.request('http://localhost:3000/')
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    expect(html).toContain('r.defaultModel.data')
+    expect(html).toContain('fillSystem(data.env)')
+    expect(html).toContain('entry.lastError !== task.error')
+  })
 })
 
 describe('/ui/data provider-aware checkEnv', () => {

@@ -9,6 +9,7 @@ process.env.DATABASE_URL = ':memory:'
 const {
   insertTask,
   getTask,
+  getTaskByBranch,
   updateTask,
   getPendingTasks,
   getRunningTasks,
@@ -53,6 +54,26 @@ describe('insertTask / getTask', () => {
 
   test('returns undefined for unknown id', () => {
     expect(getTask('nonexistent-id')).toBeUndefined()
+  })
+
+  test('getTaskByBranch scopes lookup by repo when repo is supplied', () => {
+    insertTask({
+      id: 'db-branch-a',
+      repo: 'owner/repo-a',
+      baseBranch: 'main',
+      description: 'task a',
+      branch: 'kalos/task-shared',
+    })
+    insertTask({
+      id: 'db-branch-b',
+      repo: 'owner/repo-b',
+      baseBranch: 'main',
+      description: 'task b',
+      branch: 'kalos/task-shared',
+    })
+    expect(getTaskByBranch('kalos/task-shared', 'owner/repo-a')?.id).toBe('db-branch-a')
+    expect(getTaskByBranch('kalos/task-shared', 'owner/repo-b')?.id).toBe('db-branch-b')
+    expect(getTaskByBranch('kalos/task-shared', 'owner/repo-c')).toBeUndefined()
   })
 })
 

@@ -5,7 +5,7 @@ vi.mock('../config.js', () => ({
 }))
 
 const { mockGetTaskByBranch, mockInsertTask, mockUpdateTask } = vi.hoisted(() => ({
-  mockGetTaskByBranch: vi.fn((_branch: string) => undefined as any),
+  mockGetTaskByBranch: vi.fn((_branch: string, _repo?: string) => undefined as any),
   mockInsertTask: vi.fn((_task: any) => {}),
   mockUpdateTask: vi.fn((_id: string, _updates: any) => {}),
 }))
@@ -198,5 +198,38 @@ describe('queueCiFixIfEligible', () => {
     expect(inserted.description).toContain('CI Failure')
     expect(inserted.description).toContain('Test failed')
     expect(inserted.description).toContain('npm test exited 1')
+  })
+
+  test('passes repo to getTaskByBranch and ignores cross-repo branch collisions', async () => {
+    mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, repo: 'owner/other-repo' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
+    expect(mockGetTaskByBranch).toHaveBeenCalledWith(BASE_TASK.branch!, 'owner/repo')
+    expect(mockInsertTask).not.toHaveBeenCalled()
+    expect(mockUpdateTask).not.toHaveBeenCalled()
+  })
+
+  test('bails when task is cancelled', async () => {
+    mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, status: 'cancelled' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
+    expect(mockInsertTask).not.toHaveBeenCalled()
+    expect(mockUpdateTask).not.toHaveBeenCalled()
+  })
+
+  test('handles null checkRun.output without throwing', async () => {
+    mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: { ...BASE_CHECK_RUN, output: null },
+      repo: 'owner/repo',
+    })
+    expect(mockInsertTask).toHaveBeenCalledTimes(1)
   })
 })

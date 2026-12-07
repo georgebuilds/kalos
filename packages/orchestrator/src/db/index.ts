@@ -249,6 +249,9 @@ const stmts = {
   getTaskByBranch: db.prepare(
     `SELECT * FROM tasks WHERE branch = ? ORDER BY created_at DESC LIMIT 1`,
   ),
+  getTaskByRepoAndBranch: db.prepare(
+    `SELECT * FROM tasks WHERE repo = ? AND branch = ? ORDER BY created_at DESC LIMIT 1`,
+  ),
   getPending: db.prepare(`SELECT * FROM tasks WHERE status = 'pending'`),
   getNextPending: db.prepare(
     `SELECT * FROM tasks WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1`,
@@ -290,8 +293,10 @@ export function insertTask(task: {
   })
 }
 
-export function getTaskByBranch(branch: string): Task | undefined {
-  const row = stmts.getTaskByBranch.get(branch) as Record<string, unknown> | undefined
+export function getTaskByBranch(branch: string, repo?: string): Task | undefined {
+  const row = (
+    repo ? stmts.getTaskByRepoAndBranch.get(repo, branch) : stmts.getTaskByBranch.get(branch)
+  ) as Record<string, unknown> | undefined
   return row ? rowToTask(row) : undefined
 }
 
