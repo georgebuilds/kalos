@@ -1,0 +1,46 @@
+---
+type: "operations"
+title: "Operations"
+tags: ["operations", "docker", "deployment", "ci", "worktrees"]
+status: "stable"
+generated:
+  by: "human:george"
+  at: "2026-12-07T00:00:00Z"
+---
+
+# Operations
+
+`kalos` supports two self-hosting modes: local/PaaS host execution (`EXECUTOR=process`) and containerized Docker execution (`EXECUTOR=docker`).
+
+## Docker Deployment
+
+Both `docker-compose.yml` (local build) and `deploy/docker-compose.yml` (published GHCR images) set `EXECUTOR=docker` and pass `AGENT_MEMORY_MB` (default `2048`). The interactive provisioning script `deploy/setup.sh` writes `EXECUTOR=docker` into `.env`, generates `KALOS_API_KEY` if left blank, pulls the published images, and starts the stack.
+
+- **Non-root Docker socket access**: Because the orchestrator container runs as `USER node`, ensure the container can access `/var/run/docker.sock` on the host (for example by configuring `group_add` with the host `docker` group GID in Compose overrides when the socket is owned by `root:docker`).
+- **Persistent state**: Mount `kalos-data` at `/app/packages/orchestrator/data` (owned by `node:node` in the image) for `kalos.db`, and mount `./kalos.pem` read-only at `/app/kalos.pem:ro`.
+- **Container images and GHCR tags**: `.github/workflows/publish.yml` builds multi-arch (`linux/amd64`, `linux/arm64`) images for `ghcr.io/georgebuilds/kalos-orchestrator` and `ghcr.io/georgebuilds/kalos-agent` on pushes to `main` (`latest`, `sha-<short>`) and `v*` git tags (`{{version}}`, `{{major}}.{{minor}}`, `latest`, `sha-<short>`), using top-level `permissions: {}` with job-scoped `packages: write` and `contents: read`.
+
+## Key Configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `EXECUTOR` | `process` | Set to `docker` in container deployments. |
+| `AGENT_MEMORY_MB` | `2048` | Positive integer memory cap in MB for Docker agent containers. |
+| `KALOS_API_KEY` | required | Refuses to boot without it unless `KALOS_ALLOW_OPEN=true`. |
+| `KALOS_TRUST_PROXY` | `false` | Enables `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Secure` dashboard cookies behind TLS proxies. |
+| `KALOS_TOOLCHAIN_VOLUME` | `kalos-mise-cache` | Named Docker volume mounted at `/cache/mise:ro`. |
+| `CI_FIX_MAX_ATTEMPTS` | `3` | Set to `0` to disable automatic CI failure retries. |
+
+## Verification, CI, and Git Worktrees
+
+- **Local checks**: Run `npm run typecheck`, `npm run format:check`, `npm test`, and `knp --root docs/knowledge validate --strict --check-links-from AGENTS.md`.
+- **CI workflow**: `.github/workflows/ci.yml` runs `Typecheck`, `Format`, `Test` (with Codecov upload), and `Knowledge` (`knp validate --strict`) on pushes and pull requests to `main`.
+- **GitHub Pages**: `.github/workflows/pages.yml` deploys static site assets from `./landing` whenever files under `landing/**` change on `main`.
+- **Dependabot**: `.github/dependabot.yml` tracks grouped weekly updates for `npm`, `github-actions`, and `docker` (`/packages/agent` and `/packages/orchestrator`).
+- **Git worktrees**: Use `npm run tree:bootstrap` to hydrate `node_modules` and `npm run tree:teardown` to clean worktree-local build and SQLite artifacts.
+
+## Related
+
+- [Architecture](architecture.md)
+- [Security](security.md)
+- [MCP and API](mcp-and-api.md)

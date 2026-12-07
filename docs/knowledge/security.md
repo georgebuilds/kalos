@@ -1,0 +1,39 @@
+---
+type: "security"
+title: "Security"
+tags: ["security", "secrets", "docker", "auth", "mcp"]
+status: "stable"
+generated:
+  by: "human:george"
+  at: "2026-12-07T00:00:00Z"
+---
+
+# Security
+
+`kalos` enforces defense-in-depth across API authentication, secret delivery, container isolation, and webhook handling.
+
+## API, Dashboard, and MCP Authentication
+
+- **Fail-closed API key**: The orchestrator refuses to boot unless `KALOS_API_KEY` is configured (or `KALOS_ALLOW_OPEN=true` is explicitly set for trusted localhost development). All REST and `/mcp` requests verify `X-Api-Key` with SHA-256 pre-hashed `timingSafeEqual` (`safeEqual` in `packages/orchestrator/src/auth.ts`).
+- **HMAC dashboard cookies**: Browser logins via `GET /?key=...` mint an expiring HMAC-SHA256 session token (`<expiresAt>.<hex-mac>`) derived from `KALOS_API_KEY`, set `HttpOnly; SameSite=Strict`, and add `Secure` when served over HTTPS or behind `KALOS_TRUST_PROXY=true` (unless `X-Forwarded-Proto` is `http`). The raw `KALOS_API_KEY` is never stored in cookies and is rejected if presented in `kalos_session`.
+- **Hardened `/mcp` endpoint**: Each HTTP request constructs a fresh stateless `McpServer` and transport (avoiding cross-request transport races), validates browser `Origin` headers (allowing non-browser MCP clients with no `Origin` header and same-origin requests while rejecting cross-origin requests with `403`), enforces a 64 KB request body cap (`413`) on both `Content-Length` and streaming bodies, and applies shared per-IP rate limiting to `create_task`.
+- **Rate limiting**: REST `POST /tasks` and MCP `create_task` share a bounded in-memory sliding-window limiter (20 creations per client IP per minute, max 10,000 tracked buckets). When `KALOS_TRUST_PROXY=false`, client keys come from the socket `remoteAddress` rather than collapsing all callers into a single bucket; `X-Forwarded-For` is trusted only when `KALOS_TRUST_PROXY=true`.
+
+## Secret Isolation and Container Hardening
+
+- **Non-root containers**: Both `packages/orchestrator/Dockerfile` and `packages/agent/Dockerfile` run as `USER node` (UID/GID 1000) and install locked dependencies with `npm ci`. The agent image installs pinned, SHA-256-verified `mise` and pinned `@anthropic-ai/claude-code`.
+- **Ephemeral Docker secret file**: `DockerExecutor` never places `GITHUB_TOKEN` or `ANTHROPIC_API_KEY` into container `Env`. Before starting the container, it streams an in-memory POSIX ustar tar archive into `/run/secrets` (`agent.json`, mode `0600`, owned by `node:node`). The agent reads and unlinks `/run/secrets/agent.json` immediately at startup. If secret injection or container startup fails, the orchestrator removes the container immediately.
+- **Process-mode environment allowlist**: `ChildProcessExecutor` forwards only an explicit allowlist of non-sensitive host environment variables (`PATH`, `HOME`, locale, proxy, CA cert paths), preventing `KALOS_API_KEY`, `GITHUB_WEBHOOK_SECRET`, or `GITHUB_APP_PRIVATE_KEY` from reaching agent processes.
+- **Claude Code subprocess scoping**: Before spawning `claude`, the agent deletes `GITHUB_TOKEN` and `ANTHROPIC_API_KEY` from its own `process.env` and passes only `ANTHROPIC_API_KEY` plus safe runtime variables (`PATH`, `HOME`, `MISE_DATA_DIR`, etc.) to `claude`. `GITHUB_TOKEN` is never exposed to Claude Code's Bash tool.
+- **Read-only shared toolchain volume**: `DockerExecutor` mounts `KALOS_TOOLCHAIN_VOLUME` at `/cache/mise:ro` so a compromised task cannot overwrite shared shims for future tasks.
+- **Authenticated private-repo git and PR diffs**: Git fetches and pushes use transient `http.extraheader=AUTHORIZATION: bearer <token>` arguments (never persisted in `.git/config`), including when fetching an existing branch during CI fix retries. Automated PR reviews fetch diffs from the GitHub REST API (`https://api.github.com/repos/{owner}/{repo}/pulls/{number}` with `Accept: application/vnd.github.v3.diff` and Bearer token) rather than public web `.diff` URLs.
+
+## Webhook Verification
+
+`POST /webhooks/github` validates `X-Hub-Signature-256` with HMAC-SHA256 against `GITHUB_WEBHOOK_SECRET` and deduplicates redeliveries by `X-GitHub-Delivery` in SQLite (`webhook_deliveries`) only after signature verification passes.
+
+## Related
+
+- [Architecture](architecture.md)
+- [MCP and API](mcp-and-api.md)
+- [Operations](operations.md)

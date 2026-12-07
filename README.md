@@ -128,13 +128,13 @@ You should get `{"ok":true}`.
 
 ### Path B — VPS with Docker
 
-`EXECUTOR=docker` runs each agent inside an isolated Docker container (512 MB RAM cap, `--cap-drop ALL`). Use this for team deployments or when you want stronger isolation.
+`EXECUTOR=docker` runs each agent inside an isolated non-root Docker container (2048 MB default RAM cap configurable via `AGENT_MEMORY_MB`, `--cap-drop ALL`, `no-new-privileges`). Use this for team deployments or when you want stronger isolation.
 
-**Requires:** a Linux VPS with Docker daemon, and the `kalos-agent` image built or pulled. The agent image already includes Claude Code (`@anthropic-ai/claude-code` installed globally), node 22, and mise.
+**Requires:** a Linux VPS with Docker daemon, and the `kalos-agent` image built or pulled. The agent image already includes pinned Claude Code (`@anthropic-ai/claude-code` installed globally), node 22, and pinned, checksum-verified mise.
 
-Pre-built images are published to GHCR at `ghcr.io/georgebuilds/kalos-orchestrator:latest` and `ghcr.io/georgebuilds/kalos-agent:latest`.
+Pre-built images are published to GHCR at `ghcr.io/georgebuilds/kalos-orchestrator:latest` and `ghcr.io/georgebuilds/kalos-agent:latest` (plus semver tags on `v*` releases).
 
-The agent image ships with [mise](https://mise.jdx.dev) and pre-seeded copies of node 20/22 and go 1.23. A named Docker volume (`KALOS_TOOLCHAIN_VOLUME`, default `kalos-mise-cache`) persists the cache across tasks so first-task latency for any new (language, version) pair is paid once. PHP is **not** pre-seeded — its plugin compiles from source — but the build deps are baked in, so the first task that wants `php@8.x` will install it (slow), and every task after will reuse the volume.
+The agent image ships with [mise](https://mise.jdx.dev) and pre-seeded copies of node 20/22 and go 1.26. A named Docker volume (`KALOS_TOOLCHAIN_VOLUME`, default `kalos-mise-cache`) is mounted read-only at `/cache/mise:ro` so a compromised task cannot poison shared shims for subsequent tasks. If a task requests an unseeded runtime (such as PHP), `runtime.ts` installs it into a per-task ephemeral directory inside the container.
 
 **Minimum spec:** 1 vCPU / 1 GB RAM / 25 GB disk (a $7/mo Hetzner or DigitalOcean box works fine).
 
@@ -325,7 +325,8 @@ Kalos exposes its task management as an MCP server via Streamable HTTP at `/mcp`
 | `KALOS_TOOLCHAIN_DIR` | `~/.local/share/kalos/mise` | Shared mise data dir for cached runtimes (`EXECUTOR=process` only) |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket (`EXECUTOR=docker` only) |
 | `AGENT_IMAGE` | `kalos-agent:latest` | Docker image for agent containers (`EXECUTOR=docker` only) |
-| `KALOS_TOOLCHAIN_VOLUME` | `kalos-mise-cache` | Docker named volume backing the in-container mise cache (`EXECUTOR=docker` only) |
+| `AGENT_MEMORY_MB` | `2048` | Memory limit in MB for agent containers (`EXECUTOR=docker` only) |
+| `KALOS_TOOLCHAIN_VOLUME` | `kalos-mise-cache` | Docker named volume mounted read-only at `/cache/mise:ro` (`EXECUTOR=docker` only) |
 
 The default model lives in the kalos database (`settings.default_model_id`), set by the wizard or via `PUT /settings/default_model`.
 
@@ -335,18 +336,18 @@ The default model lives in the kalos database (`settings.default_model_id`), set
 
 Kalos defaults to `MAX_CONCURRENT_TASKS=1` — one agent runs at a time, the rest queue. This is the right default for personal use.
 
-For team or org deployments, increase `MAX_CONCURRENT_TASKS` to match your resources. With `EXECUTOR=docker`, each agent is capped at 512 MB RAM. With `EXECUTOR=process`, agents share the host's memory — size accordingly.
+For team or org deployments, increase `MAX_CONCURRENT_TASKS` to match your resources. With `EXECUTOR=docker`, each agent defaults to a 2048 MB RAM cap (configurable via `AGENT_MEMORY_MB`). With `EXECUTOR=process`, agents share the host's memory — size accordingly.
 
 ---
 
 ## Security
 
-- **`EXECUTOR=process`:** the agent runs as the orchestrator's OS user with access to the host filesystem. Set `KALOS_API_KEY` and only accept tasks from repos you trust. Not suitable for multi-tenant use.
-- **`EXECUTOR=docker`:** containers run with `--cap-drop ALL` and a 512 MB memory limit. The only mount is the named toolchain volume (`kalos-mise-cache`) at `/cache/mise` — agents have no access to the host filesystem. Better isolation than process mode, but prompt injection could still exfiltrate data over the network.
-- The agent strips secrets (`ANTHROPIC_API_KEY`, `GITHUB_TOKEN`) from the env it hands to Claude Code's Bash tool. Claude can't `env | curl` your tokens to a third party.
-- API key auth via `KALOS_API_KEY` (strongly recommended in both cases)
+- **`EXECUTOR=process`:** the agent runs as the orchestrator's OS user with access to the host filesystem, though the orchestrator filters inherited environment variables through an explicit allowlist so orchestrator-only secrets (`KALOS_API_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY`) are not passed to agent child processes. Set `KALOS_API_KEY` and only accept tasks from repos you trust. Not suitable for multi-tenant use.
+- **`EXECUTOR=docker`:** containers run as non-root (`USER node`) with `--cap-drop ALL`, `no-new-privileges`, and a configurable memory limit (`AGENT_MEMORY_MB`, default 2048 MB). Credentials (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`) are injected via an ephemeral `0600` `/run/secrets/agent.json` file that the agent unlinks at startup rather than via container `Env`. The shared toolchain volume (`kalos-mise-cache`) is mounted read-only (`/cache/mise:ro`) so tasks cannot poison shared shims. Better isolation than process mode, but prompt injection could still exfiltrate data over the network.
+- Before invoking Claude Code, the agent strips `GITHUB_TOKEN` from `process.env` and scopes `ANTHROPIC_API_KEY` solely to the `claude` subprocess environment (alongside safe `PATH`/`HOME` variables). Claude cannot access `GITHUB_TOKEN` or orchestrator secrets.
+- API key auth via `KALOS_API_KEY` (required by default), HMAC-SHA256 dashboard session cookies (never storing raw `KALOS_API_KEY`), and `/mcp` `Origin` validation + 64 KB request body cap
 - Webhook payloads validated with HMAC-SHA256 against `GITHUB_WEBHOOK_SECRET`
-- Rate limiting on task creation: 20 requests per IP per minute
+- Rate limiting on task creation (REST `POST /tasks` and MCP `create_task`): 20 requests per client IP per minute
 
 ---
 
