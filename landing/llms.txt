@@ -18,7 +18,7 @@ Project runtime versions are resolved per-task via [mise](https://mise.jdx.dev),
 
 ## Architecture overview
 
-Three Node 22 TypeScript packages in an npm workspace (executed via `tsx`, with no compile step):
+Three Node 26 TypeScript packages in an npm workspace (executed via `tsx`, with no compile step):
 
 - **`packages/orchestrator`** - Hono HTTP server on `@hono/node-server`, `better-sqlite3` task database (WAL mode, prepared statements, raw SQL), GitHub App auth (hand-rolled RS256 JWT + cached installation tokens), stateless Streamable HTTP MCP server (`@modelcontextprotocol/sdk`), hand-rolled Docker Unix-socket client over `node:http`, queue worker, startup reconciliation, interactive setup wizard, and HMAC-cookie-authenticated read-only dashboard.
 - **`packages/agent`** - single-shot agent wrapper. Reads task metadata from env and credentials from `/run/secrets/agent.json` (unlinking the file immediately) or env fallback, clones the repo, checks out or creates the task branch, primes mise, spawns headless Claude Code (`claude -p ... --output-format stream-json --dangerously-skip-permissions --verbose`), commits leftover changes, pushes the branch, opens the PR with Claude's extracted summary, and prints `PR_URL=...` to stdout.
@@ -51,7 +51,7 @@ The orchestrator and agent communicate completion over a **stdout protocol**: th
 - `runtime.ts` - mise manifest detection and toolchain installation with read-only `/cache/mise` fallback to a per-task ephemeral directory
 - `git.ts` - `node:child_process.spawnSync` git operations using bearer auth headers (including authenticated branch fetch for CI fixes)
 - `pr.ts` - Octokit pull-request creation with existing-PR fallback on 422
-- `Dockerfile` - non-root (`USER node`) `node:22-slim` image with pinned, checksum-verified `mise`, pinned `@anthropic-ai/claude-code`, pre-seeded Node 20/22 and Go 1.26, and locked `npm ci` install
+- `Dockerfile` - non-root (`USER node`) `node:26-slim` image with pinned, checksum-verified `mise`, pinned `@anthropic-ai/claude-code`, pre-seeded Node 22/24/26 and Go 1.26, and locked `npm ci` install
 
 ### Shared (`packages/shared/src/`)
 
@@ -59,7 +59,7 @@ The orchestrator and agent communicate completion over a **stdout protocol**: th
 
 ## Stack
 
-- **Runtime:** Node 22 everywhere (orchestrator, agent, Dockerfiles); TypeScript runs via `tsx`
+- **Runtime:** Node 26 everywhere (orchestrator, agent, Dockerfiles, CI); TypeScript runs via `tsx`
 - **HTTP:** Hono on `@hono/node-server`
 - **Database:** `better-sqlite3` (synchronous, WAL mode, `PRAGMA synchronous = NORMAL`, raw SQL)
 - **Agent loop:** Claude Code (`@anthropic-ai/claude-code`) in headless mode (`claude -p ...`), Anthropic-only

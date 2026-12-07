@@ -15,7 +15,7 @@ packages/
 
 | Package | Orchestrator | Agent |
 |---|---|---|
-| Runtime | Node 22 (run via `tsx`) | Node 22 (run via `tsx`) |
+| Runtime | Node 26 (run via `tsx`) | Node 26 (run via `tsx`) |
 | `hono` + `@hono/node-server` | HTTP server | — |
 | `better-sqlite3` | Raw SQL via prepared statements | — |
 | `@octokit/rest` | GitHub API (hand-rolled JWT auth) | GitHub API (PR creation) |
@@ -64,7 +64,7 @@ REST route handlers use plain TypeScript validation functions that throw on bad 
 
 **Commit messages**: Start with an emoji, a space, then a terse description in the imperative, present tense. Example: `✨ add user authentication flow`
 
-**Runtime**: Node 22 everywhere — orchestrator, agent container, and Dockerfiles. TypeScript runs via `tsx` (no compile step). Use `better-sqlite3` for DB, `node:child_process` for subprocesses, `@hono/node-server` for HTTP. Avoid Bun-isms.
+**Runtime**: Node 26 everywhere — orchestrator, agent container, CI, and Dockerfiles (`engines.node` stays `>=22` for local host compatibility). TypeScript runs via `tsx` (no compile step). Use `better-sqlite3` for DB, `node:child_process` for subprocesses, `@hono/node-server` for HTTP. Avoid Bun-isms.
 
 ## Agent loop
 
@@ -216,7 +216,7 @@ Before Claude Code starts, `installToolchain` (in `packages/agent/src/runtime.ts
 | `process` | host directory at `KALOS_TOOLCHAIN_DIR` (default `~/.local/share/kalos/mise`) | `MISE_DATA_DIR` env var on `spawn` |
 | `docker` | named Docker volume `KALOS_TOOLCHAIN_VOLUME` (default `kalos-mise-cache`) bound read-only to `/cache/mise:ro` | `MISE_DATA_DIR=/cache/mise` env var, set in the container |
 
-The agent image (`packages/agent/Dockerfile`, based on `node:22-slim`, running as non-root `USER node`) ships with pinned, checksum-verified `mise` installed system-wide and pre-seeds node 20/22 and go 1.26 into `/cache/mise`. A pinned `@anthropic-ai/claude-code` version is installed globally. On the first task ever, Docker's volume init copies the mise seeds into the named volume. Subsequent tasks mount the volume read-only (`/cache/mise:ro`) to prevent cross-task shim poisoning; if a project requests an unseeded runtime (e.g. PHP), `installToolchain` installs it into a per-task ephemeral directory under `/tmp` and prepends its shims to `PATH`. Build deps (`build-essential`, `libssl-dev`, `libonig-dev`, etc.) are in the image so any mise-supported language compiles cleanly.
+The agent image (`packages/agent/Dockerfile`, based on `node:26-slim`, running as non-root `USER node`) ships with pinned, checksum-verified `mise` installed system-wide and pre-seeds node 22/24/26 and go 1.26 into `/cache/mise`. A pinned `@anthropic-ai/claude-code` version is installed globally. On the first task ever, Docker's volume init copies the mise seeds into the named volume. Subsequent tasks mount the volume read-only (`/cache/mise:ro`) to prevent cross-task shim poisoning; if a project requests an unseeded runtime (e.g. PHP), `installToolchain` installs it into a per-task ephemeral directory under `/tmp` and prepends its shims to `PATH`. Build deps (`build-essential`, `libssl-dev`, `libonig-dev`, etc.) are in the image so any mise-supported language compiles cleanly.
 
 Mise is optional in the process executor. If `mise` is not on PATH, `installToolchain` and `commandArgs` degrade gracefully and the agent runs against whatever interpreters the host already has. Tests rely on this fallback (`_setMiseAvailability(false)` in `runtime.test.ts`).
 

@@ -18,7 +18,7 @@ Both `docker-compose.yml` (local build) and `deploy/docker-compose.yml` (publish
 
 - **Non-root Docker socket access**: Because the orchestrator container runs as `USER node`, ensure the container can access `/var/run/docker.sock` on the host (for example by configuring `group_add` with the host `docker` group GID in Compose overrides when the socket is owned by `root:docker`).
 - **Persistent state**: Mount `kalos-data` at `/app/packages/orchestrator/data` (owned by `node:node` in the image) for `kalos.db`, and mount `./kalos.pem` read-only at `/app/kalos.pem:ro`.
-- **Container images and GHCR tags**: `.github/workflows/publish.yml` builds multi-arch (`linux/amd64`, `linux/arm64`) images for `ghcr.io/georgebuilds/kalos-orchestrator` and `ghcr.io/georgebuilds/kalos-agent` on pushes to `main` (`latest`, `sha-<short>`) and `v*` git tags (`{{version}}`, `{{major}}.{{minor}}`, `latest`, `sha-<short>`), using top-level `permissions: {}` with job-scoped `packages: write` and `contents: read`.
+- **Container images and GHCR tags**: Both `packages/orchestrator/Dockerfile` and `packages/agent/Dockerfile` build on `node:26-slim` (`packages/orchestrator/Dockerfile` installs with `npm ci --ignore-scripts` so `better-sqlite3@13` uses its bundled N-API prebuilds without a native C++ toolchain in the slim image). `.github/workflows/publish.yml` builds multi-arch (`linux/amd64`, `linux/arm64`) images for `ghcr.io/georgebuilds/kalos-orchestrator` and `ghcr.io/georgebuilds/kalos-agent` on pushes to `main` (`latest`, `sha-<short>`) and `v*` git tags (`{{version}}`, `{{major}}.{{minor}}`, `latest`, `sha-<short>`), using top-level `permissions: {}` with job-scoped `packages: write` and `contents: read`.
 
 ## Key Configuration
 
@@ -34,7 +34,7 @@ Both `docker-compose.yml` (local build) and `deploy/docker-compose.yml` (publish
 ## Verification, CI, and Git Worktrees
 
 - **Local checks**: Run `npm run typecheck`, `npm run format:check`, `npm test`, and `knp --root docs/knowledge validate --strict --check-links-from AGENTS.md`.
-- **CI workflow**: `.github/workflows/ci.yml` runs `Typecheck`, `Format`, `Test` (with Codecov upload), and `Knowledge` (`knp validate --strict`) on pushes and pull requests to `main`.
+- **CI workflow**: `.github/workflows/ci.yml` runs `Typecheck`, `Format`, `Test` (with Codecov upload), and `Knowledge` (`knp validate --strict`) on Node 26 for pushes and pull requests to `main`.
 - **GitHub Pages**: `.github/workflows/pages.yml` deploys static site assets from `./landing` whenever files under `landing/**` change on `main`.
 - **Dependabot**: `.github/dependabot.yml` tracks grouped weekly updates for `npm`, `github-actions`, and `docker` (`/packages/agent` and `/packages/orchestrator`).
 - **Git worktrees**: Use `npm run tree:bootstrap` to hydrate `node_modules` and `npm run tree:teardown` to clean worktree-local build and SQLite artifacts.

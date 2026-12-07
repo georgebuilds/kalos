@@ -18,7 +18,7 @@ Kalos is an open-source, self-hosted coding agent orchestrator. You give it a ta
 
 ## Stack
 
-- **Runtime:** Node 22 everywhere — orchestrator, agent, Dockerfiles. TypeScript runs via `tsx` (no compile step).
+- **Runtime:** Node 26 everywhere — orchestrator, agent, Dockerfiles (`engines.node: >=22` for local host compatibility). TypeScript runs via `tsx` (no compile step).
 - **HTTP:** Hono on `@hono/node-server`
 - **Database:** `better-sqlite3` — raw SQL, WAL mode, no ORM
 - **Agent loop:** [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) in headless mode (`claude -p ...`). Anthropic-only.
@@ -74,7 +74,7 @@ After saving: generate a **private key** (downloads as a `.pem` file), then **in
 **Works on:** Railway, Fly.io, Render, any VPS, your laptop.
 
 **Requirements:**
-- Node 22 on the host. (The orchestrator and agent both run as Node processes; in process mode the agent shares the orchestrator's host.)
+- Node 26 on the host (`>=22` supported). (The orchestrator and agent both run as Node processes; in process mode the agent shares the orchestrator's host.)
 - Persistent disk for the SQLite database (`DATABASE_URL`). Most PaaS platforms offer this as a volume.
 - Claude Code on PATH: `npm install -g @anthropic-ai/claude-code`. The agent shells out to `claude` for every task.
 - Recommended: install [mise](https://mise.jdx.dev) on the host (`curl https://mise.run | sh`). The agent reads the target repo's `.tool-versions` / `.nvmrc` / `go.mod` / `composer.json` and uses mise to provide the right node/go/php version when running tests. Without mise the agent falls back to whatever interpreters are already on PATH. Cache lives at `KALOS_TOOLCHAIN_DIR` (default `~/.local/share/kalos/mise`) and is shared across tasks.
@@ -130,11 +130,11 @@ You should get `{"ok":true}`.
 
 `EXECUTOR=docker` runs each agent inside an isolated non-root Docker container (2048 MB default RAM cap configurable via `AGENT_MEMORY_MB`, `--cap-drop ALL`, `no-new-privileges`). Use this for team deployments or when you want stronger isolation.
 
-**Requires:** a Linux VPS with Docker daemon, and the `kalos-agent` image built or pulled. The agent image already includes pinned Claude Code (`@anthropic-ai/claude-code` installed globally), node 22, and pinned, checksum-verified mise.
+**Requires:** a Linux VPS with Docker daemon, and the `kalos-agent` image built or pulled. The agent image already includes pinned Claude Code (`@anthropic-ai/claude-code` installed globally), node 26, and pinned, checksum-verified mise.
 
 Pre-built images are published to GHCR at `ghcr.io/georgebuilds/kalos-orchestrator:latest` and `ghcr.io/georgebuilds/kalos-agent:latest` (plus semver tags on `v*` releases).
 
-The agent image ships with [mise](https://mise.jdx.dev) and pre-seeded copies of node 20/22 and go 1.26. A named Docker volume (`KALOS_TOOLCHAIN_VOLUME`, default `kalos-mise-cache`) is mounted read-only at `/cache/mise:ro` so a compromised task cannot poison shared shims for subsequent tasks. If a task requests an unseeded runtime (such as PHP), `runtime.ts` installs it into a per-task ephemeral directory inside the container.
+The agent image ships with [mise](https://mise.jdx.dev) and pre-seeded copies of node 22/24/26 and go 1.26. A named Docker volume (`KALOS_TOOLCHAIN_VOLUME`, default `kalos-mise-cache`) is mounted read-only at `/cache/mise:ro` so a compromised task cannot poison shared shims for subsequent tasks. If a task requests an unseeded runtime (such as PHP), `runtime.ts` installs it into a per-task ephemeral directory inside the container.
 
 **Minimum spec:** 1 vCPU / 1 GB RAM / 25 GB disk (a $7/mo Hetzner or DigitalOcean box works fine).
 
