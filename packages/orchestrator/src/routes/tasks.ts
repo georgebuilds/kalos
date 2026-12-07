@@ -9,7 +9,7 @@ import {
   type TaskStatus,
 } from '../db/index.js'
 import { cancelTask } from '../queue/worker.js'
-import { getModel } from '@kalos/shared/models'
+import { parseOpenCodeModelId } from '@kalos/shared/models'
 import { apiKeyMiddleware } from '../auth.js'
 import { checkTaskCreateRateLimit, getClientIp } from '../rate-limit.js'
 
@@ -49,8 +49,9 @@ function validateCreateTask(body: unknown): {
   if (b.modelId !== undefined && b.modelId !== null) {
     if (typeof b.modelId !== 'string' || !b.modelId)
       throw new Error('modelId must be a non-empty string')
-    if (!getModel(b.modelId)) throw new Error(`Unknown modelId: ${b.modelId}`)
-    modelId = b.modelId
+    const parsed = parseOpenCodeModelId(b.modelId)
+    if (!parsed) throw new Error(`Invalid modelId: ${b.modelId}`)
+    modelId = parsed.id
   }
   return {
     repo: b.repo,

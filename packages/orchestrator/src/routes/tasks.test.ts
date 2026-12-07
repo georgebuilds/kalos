@@ -197,6 +197,46 @@ describe('POST / — validateCreateTask', () => {
     })
     expect(res.status).toBe(201)
   })
+
+  test('normalizes legacy modelId (including retired sonnet-4.5) and accepts provider/model#variant', async () => {
+    const legacyRes = await request('/', {
+      method: 'POST',
+      body: JSON.stringify({
+        repo: 'owner/repo',
+        description: 'legacy model',
+        modelId: 'sonnet-4.5',
+      }),
+      headers: { 'Content-Type': 'application/json' },
+    })
+    expect(legacyRes.status).toBe(201)
+    const [legacyArg] = mockInsertTask.mock.calls[0]! as unknown as [{ modelId: string | null }]
+    expect(legacyArg.modelId).toBe('anthropic/claude-sonnet-4-6')
+
+    const variantRes = await request('/', {
+      method: 'POST',
+      body: JSON.stringify({
+        repo: 'owner/repo',
+        description: 'variant model',
+        modelId: 'openai/gpt-6.2-sol#high',
+      }),
+      headers: { 'Content-Type': 'application/json' },
+    })
+    expect(variantRes.status).toBe(201)
+    const [variantArg] = mockInsertTask.mock.calls[1]! as unknown as [{ modelId: string | null }]
+    expect(variantArg.modelId).toBe('openai/gpt-6.2-sol#high')
+  })
+
+  test('returns 400 for malformed modelId', async () => {
+    for (const bad of ['bogus', '../evil/model', '-bad/model', 'openai/gpt#']) {
+      const res = await request('/', {
+        method: 'POST',
+        body: JSON.stringify({ repo: 'owner/repo', description: 'task', modelId: bad }),
+        headers: { 'Content-Type': 'application/json' },
+      })
+      expect(res.status).toBe(400)
+    }
+    expect(mockInsertTask).not.toHaveBeenCalled()
+  })
 })
 
 describe('API key auth', () => {

@@ -9,7 +9,7 @@ import {
   getDefaultModelId,
   type Task,
 } from '../db/index.js'
-import { FALLBACK_MODEL_ID } from '@kalos/shared/models'
+import { FALLBACK_MODEL_ID, parseOpenCodeModelId } from '@kalos/shared/models'
 import { createExecutor } from '../executors/index.js'
 import type { ExecutionResult } from '../executors/executor.js'
 import { parsePrUrl, sleep } from './utils.js'
@@ -29,11 +29,20 @@ let shuttingDown = false
  *                                on a fresh install
  */
 export function resolveTaskModel(task: Task): string {
-  if (task.modelId) return task.modelId
+  if (task.modelId) {
+    const parsed = parseOpenCodeModelId(task.modelId)
+    if (parsed) return parsed.id
+  }
   const repo = getRepoSettings(task.repo)
-  if (repo?.modelId) return repo.modelId
+  if (repo?.modelId) {
+    const parsed = parseOpenCodeModelId(repo.modelId)
+    if (parsed) return parsed.id
+  }
   const def = getDefaultModelId()
-  if (def) return def
+  if (def) {
+    const parsed = parseOpenCodeModelId(def)
+    if (parsed) return parsed.id
+  }
   return FALLBACK_MODEL_ID
 }
 

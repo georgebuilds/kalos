@@ -61,7 +61,9 @@ vi.mock('../executors/index.js', () => ({
   createExecutor: () => stubExecutor,
 }))
 
-const { insertTask, getTask, setDefaultModelId } = await import('../db/index.js')
+const { insertTask, getTask, setDefaultModelId, setRepoModelId, clearRepoSettings } =
+  await import('../db/index.js')
+const { FALLBACK_MODEL_ID } = await import('@kalos/shared/models')
 const { startWorker, stopWorker, cancelTask, resolveTaskModel } = await import('./worker.js')
 
 beforeEach(() => {
@@ -108,11 +110,11 @@ describe('worker smoke — happy path', () => {
     const final = getTask('smoke-happy')
     expect(final?.status).toBe('completed')
     expect(final?.prUrl).toBe('https://github.com/owner/repo/pull/42')
-    // Worker resolved the model from the global default and persisted it.
-    expect(final?.modelId).toBe('sonnet-4.6')
-    // Executor.run was called with the resolved model on the task.
+    // Worker resolved and normalized the model from the global default and persisted it.
+    expect(final?.modelId).toBe('anthropic/claude-sonnet-4-6')
+    // Executor.run was called with the resolved canonical model on the task.
     const runArg = stubExecutor.run.mock.calls[0]![0] as { modelId: string | null }
-    expect(runArg.modelId).toBe('sonnet-4.6')
+    expect(runArg.modelId).toBe('anthropic/claude-sonnet-4-6')
   })
 })
 
@@ -177,7 +179,7 @@ describe('worker smoke — cancellation', () => {
 })
 
 describe('worker smoke — model resolution', () => {
-  test('per-task modelId beats global default', () => {
+  test('per-task modelId beats global default and normalizes legacy IDs', () => {
     insertTask({
       id: 'smoke-model',
       repo: 'owner/repo',
@@ -186,6 +188,39 @@ describe('worker smoke — model resolution', () => {
       modelId: 'opus-4.7',
     })
     const t = getTask('smoke-model')!
-    expect(resolveTaskModel(t)).toBe('opus-4.7')
+    expect(resolveTaskModel(t)).toBe('anthropic/claude-opus-4-7')
+  })
+
+  test('preserves provider/model#variant overrides and normalizes per-repo settings', () => {
+    setRepoModelId('owner/repo-override', 'sonnet-4.5')
+    insertTask({
+      id: 'smoke-model-repo',
+      repo: 'owner/repo-override',
+      baseBranch: 'main',
+      description: 'repo override',
+    })
+    expect(resolveTaskModel(getTask('smoke-model-repo')!)).toBe('anthropic/claude-sonnet-4-6')
+    clearRepoSettings('owner/repo-override')
+
+    insertTask({
+      id: 'smoke-model-variant',
+      repo: 'owner/repo',
+      baseBranch: 'main',
+      description: 'variant override',
+      modelId: 'openai/gpt-6.2-sol#high',
+    })
+    expect(resolveTaskModel(getTask('smoke-model-variant')!)).toBe('openai/gpt-6.2-sol#high')
+  })
+
+  test('skips malformed persisted model IDs and falls back to FALLBACK_MODEL_ID', () => {
+    setDefaultModelId('not-a-valid-model')
+    insertTask({
+      id: 'smoke-model-bad',
+      repo: 'owner/repo',
+      baseBranch: 'main',
+      description: 'malformed fallback',
+      modelId: '../evil/model',
+    })
+    expect(resolveTaskModel(getTask('smoke-model-bad')!)).toBe(FALLBACK_MODEL_ID)
   })
 })

@@ -13,7 +13,7 @@ import {
   type TaskStatus,
 } from '../db/index.js'
 import { cancelTask } from '../queue/worker.js'
-import { getModel } from '@kalos/shared/models'
+import { parseOpenCodeModelId } from '@kalos/shared/models'
 import { checkTaskCreateRateLimit } from '../rate-limit.js'
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -70,8 +70,13 @@ export function createMcpServer(opts: { clientIp?: string } = {}): McpServer {
       if (!checkTaskCreateRateLimit(clientIp)) {
         return toolError('Too many requests: rate limit exceeded')
       }
-      if (modelId !== undefined && !getModel(modelId)) {
-        return toolError(`Unknown modelId: ${modelId}`)
+      let normalizedModelId: string | null = null
+      if (modelId !== undefined) {
+        const parsed = parseOpenCodeModelId(modelId)
+        if (!parsed) {
+          return toolError(`Invalid modelId: ${modelId}`)
+        }
+        normalizedModelId = parsed.id
       }
       const id = ulid()
       insertTask({
@@ -79,7 +84,7 @@ export function createMcpServer(opts: { clientIp?: string } = {}): McpServer {
         repo,
         description,
         baseBranch: baseBranch ?? 'main',
-        modelId: modelId ?? null,
+        modelId: normalizedModelId,
       })
       return { content: [{ type: 'text' as const, text: JSON.stringify({ id }) }] }
     },

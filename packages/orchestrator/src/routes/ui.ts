@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { type Task, getSetting, getRecentTasks, getDefaultModelId } from '../db/index.js'
-import { getModel, FALLBACK_MODEL_ID } from '@kalos/shared/models'
+import { getModel, FALLBACK_MODEL_ID, normalizeModelId } from '@kalos/shared/models'
 import { safeEqual } from '../auth.js'
 import { config } from '../config.js'
 
@@ -254,7 +254,8 @@ uiRouter.get('/ui/data', (c) => {
     stats: computeStats(tasks),
     version: VERSION,
     defaultModel: (() => {
-      const id = getDefaultModelId() ?? FALLBACK_MODEL_ID
+      const raw = getDefaultModelId()
+      const id = raw ? normalizeModelId(raw) : FALLBACK_MODEL_ID
       const m = getModel(id)
       return m ? { id: m.id, label: m.label } : { id, label: id }
     })(),

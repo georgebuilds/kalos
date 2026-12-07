@@ -3,7 +3,9 @@
   "version": "0.2.2",
   "type": "module",
   "exports": {
-    "./models": "./src/models/index.ts"
+    ".": "./src/index.ts",
+    "./models": "./src/models/index.ts",
+    "./opencode-stream": "./src/opencode-stream/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
