@@ -393,9 +393,10 @@ function sectionLabel(num, title, extra) {
 // ─── Builders ────────────────────────────────────────────────────────────────
 
 function buildMasthead(data) {
-  r.pulse      = h('span', { class: 'pulse', 'aria-hidden': 'true' })
-  r.statusText = txt('operational')
-  r.clock      = txt(formatClock(data.now))
+  r.pulse        = h('span', { class: 'pulse', 'aria-hidden': 'true' })
+  r.statusText   = txt('operational')
+  r.clock        = txt(formatClock(data.now))
+  r.defaultModel = txt(data.defaultModel?.label ?? 'opencode')
 
   return h('header', { class: 'masthead' },
     h('div', {},
@@ -405,7 +406,7 @@ function buildMasthead(data) {
         h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
         'orchestrator',
         h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
-        data.defaultModel?.label ?? 'opencode',
+        r.defaultModel,
       ),
     ),
     h('div', { class: 'meta' },
@@ -509,7 +510,7 @@ function buildTaskRow(task) {
 
   return {
     el, errorEl, ageNode, statusBadge, statusDot, statusLabel, branchEl, prEl,
-    lastStatus: task.status, lastBranch: task.branch, lastPrUrl: task.prUrl,
+    lastStatus: task.status, lastBranch: task.branch, lastPrUrl: task.prUrl, lastError: task.error,
   }
 }
 
@@ -530,17 +531,23 @@ const buildErrorRow = (error) =>
   )
 
 function buildSystem(env) {
+  r.systemCount = txt('')
+  r.envList     = h('ul', { class: 'env-list' })
+  fillSystem(env)
   return h('div', {},
-    sectionLabel('03', 'System',
-      h('span', { class: 'extra' }, `${env.filter(e => e.ok).length} / ${env.length} ok`),
-    ),
-    h('ul', { class: 'env-list' },
-      ...env.map(e =>
-        h('li', { class: `env-row ${e.ok ? 'ok' : 'bad'}` },
-          h('span', { class: 'mark', 'aria-label': e.ok ? 'pass' : 'fail' }, e.ok ? '✓' : '✕'),
-          h('span', { class: 'key' }, e.key),
-          h('span', { class: 'detail' }, e.detail ?? (e.ok ? 'set' : 'missing')),
-        ),
+    sectionLabel('03', 'System', h('span', { class: 'extra' }, r.systemCount)),
+    r.envList,
+  )
+}
+
+function fillSystem(env) {
+  r.systemCount.data = `${env.filter(e => e.ok).length} / ${env.length} ok`
+  r.envList.replaceChildren(
+    ...env.map(e =>
+      h('li', { class: `env-row ${e.ok ? 'ok' : 'bad'}` },
+        h('span', { class: 'mark', 'aria-label': e.ok ? 'pass' : 'fail' }, e.ok ? '✓' : '✕'),
+        h('span', { class: 'key' }, e.key),
+        h('span', { class: 'detail' }, e.detail ?? (e.ok ? 'set' : 'missing')),
       ),
     ),
   )
@@ -588,10 +595,11 @@ function fillActivity(tasks) {
 // ─── Patchers ────────────────────────────────────────────────────────────────
 
 function patchMasthead(data) {
-  const allOk    = data.env.every(e => e.ok)
-  r.pulse.className = `pulse${allOk ? '' : ' warn'}`
-  r.statusText.data = allOk ? 'operational' : 'degraded'
-  r.clock.data      = formatClock(data.now)
+  const allOk         = data.env.every(e => e.ok)
+  r.pulse.className   = `pulse${allOk ? '' : ' warn'}`
+  r.statusText.data   = allOk ? 'operational' : 'degraded'
+  r.clock.data        = formatClock(data.now)
+  r.defaultModel.data = data.defaultModel?.label ?? 'opencode'
 }
 
 function patchStats({ tasksToday, successRate, avgDurationSec, activeAgents, queueDepth }) {
@@ -662,13 +670,18 @@ function patchTaskRow(entry, task) {
     entry.lastPrUrl = task.prUrl
   }
 
-  if (task.error && task.status === 'failed' && !entry.errorEl) {
-    entry.errorEl = buildErrorRow(task.error)
-    entry.el.after(entry.errorEl)
-  } else if (entry.errorEl && task.status !== 'failed') {
+  if (task.error && task.status === 'failed') {
+    if (!entry.errorEl) {
+      entry.errorEl = buildErrorRow(task.error)
+      entry.el.after(entry.errorEl)
+    } else if (entry.lastError !== task.error) {
+      entry.errorEl.firstChild.textContent = task.error
+    }
+  } else if (entry.errorEl) {
     entry.errorEl.remove()
     entry.errorEl = null
   }
+  entry.lastError = task.error
 }
 
 function patchPrCell(cell, prUrl) {
@@ -709,6 +722,7 @@ function patch(data) {
   patchMasthead(data)
   patchStats(data.stats)
   patchLedger(data.tasks)
+  fillSystem(data.env)
   fillActivity(data.tasks)
 }
 

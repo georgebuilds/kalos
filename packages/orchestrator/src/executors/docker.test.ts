@@ -20,7 +20,10 @@ const {
   mockStopContainer: vi.fn(async () => {}),
   mockRemoveContainer: vi.fn(async () => {}),
   mockInspectContainer: vi.fn(async () => ({ State: { Status: 'exited', ExitCode: 0 } })),
-  mockGetContainerLogs: vi.fn(async () => 'PR_URL=https://github.com/o/r/pull/1\n'),
+  mockGetContainerLogs: vi.fn(
+    async (_id: string, _since?: number, _until?: number) =>
+      'PR_URL=https://github.com/o/r/pull/1\n',
+  ),
 }))
 
 vi.mock('../docker/client.js', async (importOriginal) => {
@@ -241,6 +244,26 @@ describe('DockerExecutor', () => {
 
     const createOpts = (mockCreateContainer.mock.calls[0] as unknown as [any])[0]
     expect(createOpts.memoryBytes).toBe(4096 * 1024 * 1024)
+  })
+
+  test('bounds intermediate polls with until=fetchAt so trailing logs in the same second are not skipped', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_100_400)
+    mockInspectContainer
+      .mockResolvedValueOnce({ State: { Status: 'running', ExitCode: 0 } })
+      .mockResolvedValueOnce({ State: { Status: 'exited', ExitCode: 0 } })
+    mockGetContainerLogs
+      .mockResolvedValueOnce('[opencode] working\n')
+      .mockResolvedValueOnce('PR_URL=https://github.com/o/r/pull/77\n')
+
+    const exec = new DockerExecutor()
+    const { executionId } = await exec.run(SAMPLE_TASK)
+    const res = await exec.wait(executionId)
+
+    expect(res.exitCode).toBe(0)
+    expect(res.stdout).toContain('PR_URL=https://github.com/o/r/pull/77')
+    expect(mockGetContainerLogs).toHaveBeenNthCalledWith(1, 'container-123', 0, 1_700_000_100)
+    expect(mockGetContainerLogs).toHaveBeenNthCalledWith(2, 'container-123', 1_700_000_100)
+    vi.restoreAllMocks()
   })
 
   test('removes container if secret injection or container start fails', async () => {

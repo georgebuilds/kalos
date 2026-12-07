@@ -64,7 +64,8 @@ vi.mock('../executors/index.js', () => ({
 const { insertTask, getTask, setDefaultModelId, setRepoModelId, clearRepoSettings } =
   await import('../db/index.js')
 const { FALLBACK_MODEL_ID } = await import('@kalos/shared/models')
-const { startWorker, stopWorker, cancelTask, resolveTaskModel } = await import('./worker.js')
+const { startWorker, stopWorker, cancelTask, resolveTaskModel, trackTask } =
+  await import('./worker.js')
 
 beforeEach(() => {
   stubExecutor.run.mockClear()
@@ -115,6 +116,8 @@ describe('worker smoke — happy path', () => {
     // Executor.run was called with the resolved canonical model on the task.
     const runArg = stubExecutor.run.mock.calls[0]![0] as { modelId: string | null }
     expect(runArg.modelId).toBe('anthropic/claude-sonnet-4-6')
+    // monitorTask invokes executor.cleanup after completion to free workspace/memory.
+    expect(stubExecutor.cleanup).toHaveBeenCalledWith('exec-1')
   })
 })
 
@@ -134,6 +137,7 @@ describe('worker smoke — failure path', () => {
     const final = getTask('smoke-fail')
     expect(final?.status).toBe('failed')
     expect(final?.error ?? '').toContain('kaboom')
+    expect(stubExecutor.cleanup).toHaveBeenCalledWith('exec-1')
   })
 })
 
@@ -175,6 +179,35 @@ describe('worker smoke — cancellation', () => {
     await waitForStatus('smoke-cancel-done', 'completed')
     const ok = await cancelTask('smoke-cancel-done')
     expect(ok).toBe(false)
+  })
+
+  test('trackTask registers re-attached executions so cancelTask triggers executor.cleanup', async () => {
+    let releaseWait!: (res: { exitCode: number; stdout: string; stderr: string }) => void
+    stubExecutor.wait.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseWait = resolve
+        }),
+    )
+
+    insertTask({
+      id: 'smoke-reattach',
+      repo: 'owner/repo',
+      baseBranch: 'main',
+      description: 'reattached',
+    })
+    const { updateTask } = await import('../db/index.js')
+    updateTask('smoke-reattach', { status: 'running', containerId: 'reattached-container-1' })
+
+    startWorker()
+    const monitor = trackTask(getTask('smoke-reattach')!, 'reattached-container-1')
+    const ok = await cancelTask('smoke-reattach')
+    expect(ok).toBe(true)
+    expect(stubExecutor.cleanup).toHaveBeenCalledWith('reattached-container-1')
+
+    releaseWait({ exitCode: -1, stdout: '', stderr: '' })
+    await monitor
+    expect(getTask('smoke-reattach')?.status).toBe('cancelled')
   })
 })
 

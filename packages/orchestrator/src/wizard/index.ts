@@ -110,8 +110,18 @@ function expandHome(p: string): string {
   return p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p
 }
 
-function writeEnv(updates: Record<string, string>): void {
-  const envPath = path.join(PROJECT_ROOT, '.env')
+export function resolveAuthExportFilePath(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed) {
+    throw new Error('Auth export file path cannot be empty')
+  }
+  return path.resolve(expandHome(trimmed))
+}
+
+export function writeEnv(
+  updates: Record<string, string>,
+  envPath: string = path.join(PROJECT_ROOT, '.env'),
+): void {
   const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : ''
 
   const lines = existing.split('\n').filter((line) => {
@@ -122,7 +132,8 @@ function writeEnv(updates: Record<string, string>): void {
 
   const newLines = Object.entries(updates).map(([k, v]) => `${k}=${v}`)
   const result = [...lines.filter((l) => l !== ''), ...newLines].join('\n') + '\n'
-  fs.writeFileSync(envPath, result, 'utf8')
+  fs.writeFileSync(envPath, result, { encoding: 'utf8', mode: 0o600 })
+  fs.chmodSync(envPath, 0o600)
 }
 
 function runCommandAsync(
@@ -404,7 +415,7 @@ async function wizard(): Promise<void> {
         '\n\n',
     )
     const rawPath = await ask('Path to opencode auth export JSON file')
-    credentialValue = path.resolve(expandHome(rawPath.trim()))
+    credentialValue = resolveAuthExportFilePath(rawPath)
   } else {
     if (providerChoice.docsUrl) {
       process.stdout.write(
@@ -604,6 +615,7 @@ async function wizard(): Promise<void> {
 
   const pemFilePath = path.join(PROJECT_ROOT, 'kalos.pem')
   fs.writeFileSync(pemFilePath, privateKeyPem.trim() + '\n', { mode: 0o600 })
+  fs.chmodSync(pemFilePath, 0o600)
 
   // Generate a KALOS_API_KEY if the env doesn't already provide one. The
   // orchestrator refuses to start without it (open-by-default is a footgun on

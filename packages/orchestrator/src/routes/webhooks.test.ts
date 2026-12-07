@@ -152,6 +152,25 @@ describe('POST /github', () => {
     const res = await makeRequest(body, { event: 'pull_request' })
     expect(res.status).toBe(400)
   })
+
+  test('returns 400 for pull_request event missing base.ref', async () => {
+    const body = JSON.stringify({
+      action: 'opened',
+      number: 1,
+      pull_request: {
+        title: 'feat',
+        body: null,
+        head: { ref: 'my-branch', sha: 'abc123' },
+        base: {},
+        diff_url: 'https://github.com/owner/repo/pull/1.diff',
+        html_url: 'https://github.com/owner/repo/pull/1',
+      },
+      repository: { full_name: 'owner/repo' },
+    })
+    const res = await makeRequest(body, { event: 'pull_request' })
+    expect(res.status).toBe(400)
+    expect(mockReviewPullRequest).not.toHaveBeenCalled()
+  })
 })
 
 const validCheckRunBody = JSON.stringify({
@@ -217,6 +236,18 @@ describe('check_run event', () => {
     const body = JSON.stringify({
       ...parsed,
       check_run: { ...parsed.check_run, conclusion: 'timed_out' },
+    })
+    const res = await makeRequest(body, { event: 'check_run' })
+    expect(res.status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(mockQueueCiFixIfEligible).toHaveBeenCalledTimes(1)
+  })
+
+  test('accepts failing check_run with null output', async () => {
+    const parsed = JSON.parse(validCheckRunBody)
+    const body = JSON.stringify({
+      ...parsed,
+      check_run: { ...parsed.check_run, output: null },
     })
     const res = await makeRequest(body, { event: 'check_run' })
     expect(res.status).toBe(200)

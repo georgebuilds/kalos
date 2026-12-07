@@ -349,6 +349,20 @@ describe('GET /:id', () => {
   })
 })
 
+describe('GET /:id/logs', () => {
+  test('streams existing logs and cleans up interval cleanly when reader cancels', async () => {
+    mockGetTask.mockImplementation(() => ({ id: 'task-stream', status: 'running' }) as any)
+    mockGetLogsForTaskSince.mockImplementation(() => [{ id: 1, line: 'hello', ts: 123 }])
+
+    const res = await request('/task-stream/logs')
+    expect(res.status).toBe(200)
+    const reader = res.body!.getReader()
+    const first = await reader.read()
+    expect(new TextDecoder().decode(first.value)).toContain('hello')
+    await reader.cancel()
+  })
+})
+
 describe('rate limiting client IP derivation', () => {
   test('isolates clients by socket remoteAddress when KALOS_TRUST_PROXY=false and ignores X-Forwarded-For', async () => {
     process.env.KALOS_TRUST_PROXY = 'false'

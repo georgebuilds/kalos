@@ -46,7 +46,13 @@ function parseCookie(header: string | undefined, name: string): string | null {
     const eq = part.indexOf('=')
     if (eq < 0) continue
     const key = part.slice(0, eq).trim()
-    if (key === name) return decodeURIComponent(part.slice(eq + 1).trim())
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim())
+      } catch {
+        return null
+      }
+    }
   }
   return null
 }

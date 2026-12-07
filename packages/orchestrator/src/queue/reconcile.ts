@@ -1,7 +1,7 @@
 import { getRunningTasks, updateTask } from '../db/index.js'
 import { createDockerClient } from '../docker/client.js'
 import { lastLines, parsePrUrl, withRetry } from './utils.js'
-import { monitorTask } from './worker.js'
+import { trackTask } from './worker.js'
 
 export async function reconcileOnStartup(): Promise<void> {
   const running = getRunningTasks()
@@ -47,11 +47,9 @@ export async function reconcileOnStartup(): Promise<void> {
       const { Status, ExitCode } = info.State
 
       if (Status === 'running') {
-        // Re-attach via the executor's on-demand registration: calling logs/wait
-        // on an unknown executionId starts the driver for the existing container.
-        monitorTask(task, task.containerId).catch((err: unknown) => {
-          console.error(`[reconcile] Error re-attaching task ${task.id}:`, err)
-        })
+        // Re-attach via trackTask so the container is registered in worker.ts
+        // inFlight (allowing cancelTask and stopWorker to stop/remove it).
+        void trackTask(task, task.containerId)
         recovered++
         continue
       }

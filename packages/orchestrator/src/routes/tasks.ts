@@ -171,21 +171,25 @@ tasksRouter.get('/:id/logs', async (c) => {
         }
 
         interval = setInterval(() => {
-          flush()
-          const current = getTask(task.id)
-          if (!current) {
-            controller.close()
-            clearInterval(interval)
-            return
-          }
-          if (
-            current.status === 'completed' ||
-            current.status === 'failed' ||
-            current.status === 'cancelled'
-          ) {
+          try {
             flush()
-            controller.enqueue(new TextEncoder().encode('event: done\ndata: {}\n\n'))
-            controller.close()
+            const current = getTask(task.id)
+            if (!current) {
+              controller.close()
+              clearInterval(interval)
+              return
+            }
+            if (
+              current.status === 'completed' ||
+              current.status === 'failed' ||
+              current.status === 'cancelled'
+            ) {
+              flush()
+              controller.enqueue(new TextEncoder().encode('event: done\ndata: {}\n\n'))
+              controller.close()
+              clearInterval(interval)
+            }
+          } catch {
             clearInterval(interval)
           }
         }, 1000)

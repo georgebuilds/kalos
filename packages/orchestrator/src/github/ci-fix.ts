@@ -7,7 +7,7 @@ type CheckRunSummary = {
   name: string
   conclusion: string | null
   html_url: string
-  output: { title: string | null; summary: string | null; text: string | null }
+  output?: { title?: string | null; summary?: string | null; text?: string | null } | null
 }
 
 export async function queueCiFixIfEligible(opts: {
@@ -17,12 +17,12 @@ export async function queueCiFixIfEligible(opts: {
 }): Promise<void> {
   if (config.ciFixMaxAttempts === 0) return
 
-  const task = getTaskByBranch(opts.branch)
-  if (!task) {
-    console.log(`[ci-fix] no task found for branch ${opts.branch}`)
+  const task = getTaskByBranch(opts.branch, opts.repo)
+  if (!task || task.repo !== opts.repo) {
+    console.log(`[ci-fix] no task found for ${opts.repo}@${opts.branch}`)
     return
   }
-  if (task.status === 'pending' || task.status === 'running') {
+  if (task.status === 'pending' || task.status === 'running' || task.status === 'cancelled') {
     console.log(`[ci-fix] task ${task.id} is ${task.status} — skipping`)
     return
   }
@@ -37,9 +37,9 @@ export async function queueCiFixIfEligible(opts: {
     `Check: **${opts.checkRun.name}** — ${opts.checkRun.conclusion}`,
     `URL: ${opts.checkRun.html_url}`,
   ]
-  if (opts.checkRun.output.title) lines.push(``, `**${opts.checkRun.output.title}**`)
-  if (opts.checkRun.output.summary) lines.push(``, opts.checkRun.output.summary)
-  if (opts.checkRun.output.text) lines.push(``, opts.checkRun.output.text.slice(0, 4000))
+  if (opts.checkRun.output?.title) lines.push(``, `**${opts.checkRun.output.title}**`)
+  if (opts.checkRun.output?.summary) lines.push(``, opts.checkRun.output.summary)
+  if (opts.checkRun.output?.text) lines.push(``, opts.checkRun.output.text.slice(0, 4000))
   const failureContext = lines.join('\n')
 
   const description = [

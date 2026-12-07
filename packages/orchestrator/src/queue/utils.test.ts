@@ -58,6 +58,11 @@ describe('parsePrUrl', () => {
   test('returns null for PR_URL= with empty value (SIGTERM sentinel)', () => {
     expect(parsePrUrl('PR_URL=')).toBeNull()
   })
+
+  test('empty trailing PR_URL= sentinel overrides an earlier PR_URL line', () => {
+    const logs = ['PR_URL=https://github.com/owner/repo/pull/1', 'PR_URL='].join('\n')
+    expect(parsePrUrl(logs)).toBeNull()
+  })
 })
 
 describe('withRetry', () => {

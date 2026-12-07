@@ -11,7 +11,7 @@ vi.mock('../github/auth.js', () => ({
   getCachedInstallationToken: async () => 'ghs_test_token',
 }))
 
-const { SAFE_HOST_ENV_ALLOWLIST, buildAgentEnv, ChildProcessExecutor } =
+const { SAFE_HOST_ENV_ALLOWLIST, DEFAULT_AGENT_ENTRY, buildAgentEnv, ChildProcessExecutor } =
   await import('./child-process.js')
 
 const ALL_PROVIDER_ENV_VARS = Array.from(new Set(Object.values(PROVIDER_ENV_MAP)))
@@ -195,6 +195,36 @@ describe('ChildProcessExecutor secret file delivery', () => {
 
     await executor.cleanup(executionId)
     expect(existsSync(join(wsRoot, 'TASK99'))).toBe(false)
+  })
+
+  test('resolves default agent entrypoint as an absolute path independent of process.cwd()', () => {
+    expect(DEFAULT_AGENT_ENTRY.endsWith('packages/agent/src/index.ts')).toBe(true)
+    expect(existsSync(DEFAULT_AGENT_ENTRY)).toBe(true)
+  })
+
+  test('handles async spawn errors without crashing and deletes the ephemeral secrets file', async () => {
+    const wsRoot = makeTempDir()
+    const miseDir = makeTempDir()
+    process.env.KALOS_WORKSPACE_ROOT = wsRoot
+    process.env.KALOS_TOOLCHAIN_DIR = miseDir
+
+    const executor = new ChildProcessExecutor({
+      spawnCommand: { command: '/nonexistent/kalos-missing-binary', args: [] },
+    })
+
+    const { executionId } = await executor.run({
+      ...SAMPLE_TASK,
+      id: 'TASKSPAWNERR',
+      modelId: 'anthropic/claude-sonnet-5-5',
+    })
+    const result = await executor.wait(executionId)
+
+    expect(result.exitCode).toBe(-1)
+    expect(result.stderr).toMatch(/ENOENT/)
+    expect(existsSync(join(wsRoot, '.secrets-TASKSPAWNERR.json'))).toBe(false)
+
+    await executor.cleanup(executionId)
+    expect(existsSync(join(wsRoot, 'TASKSPAWNERR'))).toBe(false)
   })
 
   test('fails fast before creating workspace or secret file when provider credentials are missing', async () => {
