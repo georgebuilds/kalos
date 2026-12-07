@@ -11,9 +11,10 @@ ok()    { echo -e "${GREEN}✓${NC} $*"; }
 warn()  { echo -e "${YELLOW}!${NC} $*"; }
 die()   { echo -e "${RED}✗ $*${NC}"; exit 1; }
 prompt() { local __var=$1 __msg=$2 __default=${3:-};
-  echo -en "${CYAN}?${NC} ${__msg}"; [[ -n $__default ]] && echo -en " [${__default}]";
+  echo -en "${CYAN}?${NC} ${__msg}";
+  if [[ -n $__default ]]; then echo -en " [${__default}]"; fi;
   echo -en ": "; read -r "${__var}";
-  [[ -z "${!__var}" && -n $__default ]] && printf -v "$__var" '%s' "$__default"; }
+  if [[ -z "${!__var}" && -n $__default ]]; then printf -v "$__var" '%s' "$__default"; fi; }
 prompt_secret() { local __var=$1 __msg=$2;
   echo -en "${CYAN}?${NC} ${__msg} (hidden): "; read -rs "${__var}"; echo; }
 

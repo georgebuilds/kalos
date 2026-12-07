@@ -2,8 +2,7 @@ import { describe, test, expect, vi, afterEach } from 'vitest'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PROJECT_ROOT, loadDotEnv } from './load-env.js'
-import { ensureSetupReady } from './startup.js'
+import { PROJECT_ROOT, ensureSetupReady, loadDotEnv } from './startup.js'
 
 const tmpDirs: string[] = []
 const touchedEnvKeys: string[] = []
