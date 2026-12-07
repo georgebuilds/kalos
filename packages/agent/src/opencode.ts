@@ -124,9 +124,19 @@ export function buildOpenCodeConfigContent(opts?: {
     }
   }
 
+  const existingAgents = isPlainObject(baseConfig.agent) ? baseConfig.agent : {}
+  const existingBuild = isPlainObject(existingAgents.build) ? existingAgents.build : {}
+
   return JSON.stringify({
     ...baseConfig,
     permission: mandatoryPermission,
+    agent: {
+      ...existingAgents,
+      build: {
+        ...existingBuild,
+        permission: mandatoryPermission,
+      },
+    },
   })
 }
 
@@ -178,6 +188,30 @@ export function buildOpenCodeEnv(opts: {
 export function resolveAgentSummary(summary: string | null | undefined, modelId: string): string {
   const trimmed = summary?.trim()
   return trimmed && trimmed.length > 0 ? trimmed : `Task completed via OpenCode (${modelId}).`
+}
+
+export const SIGTERM_EXIT_CODE = 143
+
+/**
+ * Determine whether an OpenCode invocation should fail the task.
+ * Non-zero exits always fail; a zero exit with an NDJSON `error` event and no
+ * produced working-tree changes or commits also fails so provider/auth errors
+ * are not silently reported as completed tasks.
+ */
+export function getOpenCodeFailureReason(opts: {
+  exitCode: number | null
+  signal: NodeJS.Signals | null
+  errorMessage: string | null
+  hasWorkingTreeChanges: boolean
+  hasNewCommits: boolean
+}): string | null {
+  if (opts.exitCode !== 0) {
+    return opts.errorMessage ?? `OpenCode exited with code ${opts.exitCode} (signal=${opts.signal})`
+  }
+  if (opts.errorMessage && !opts.hasWorkingTreeChanges && !opts.hasNewCommits) {
+    return opts.errorMessage
+  }
+  return null
 }
 
 let activeOpenCodeProc: ChildProcess | null = null

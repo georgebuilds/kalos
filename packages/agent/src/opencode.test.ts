@@ -11,8 +11,10 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  SIGTERM_EXIT_CODE,
   buildOpenCodeConfigContent,
   buildOpenCodeEnv,
+  getOpenCodeFailureReason,
   resolveAgentSummary,
   runOpenCode,
   stopActiveOpenCodeProcess,
@@ -78,20 +80,82 @@ describe('buildOpenCodeConfigContent and buildOpenCodeEnv', () => {
     })
   })
 
-  test('merges operator extraConfigContent beneath mandatory permission rules', () => {
+  test('merges operator extraConfigContent beneath mandatory permission rules including agent.build', () => {
     const raw = buildOpenCodeConfigContent({
       tmpDir: '/tmp',
       miseDataDirs: ['/cache/mise'],
       extraConfigContent: JSON.stringify({
         provider: { custom: { baseURL: 'http://localhost:11434/v1' } },
         permission: { '*': 'allow', question: 'allow', browser: 'allow' },
+        agent: {
+          build: {
+            description: 'custom build note',
+            permission: {
+              '*': 'allow',
+              question: 'allow',
+              browser: 'allow',
+              external_directory: { '*': 'allow' },
+            },
+          },
+          other: { mode: 'subagent' },
+        },
       }),
     })
-    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const parsed = JSON.parse(raw) as {
+      provider: Record<string, unknown>
+      permission: Record<string, unknown>
+      agent: {
+        build: { description?: string; permission: Record<string, unknown> }
+        other: Record<string, unknown>
+      }
+    }
     expect(parsed.provider).toEqual({ custom: { baseURL: 'http://localhost:11434/v1' } })
-    expect((parsed.permission as Record<string, unknown>).question).toBe('deny')
-    expect((parsed.permission as Record<string, unknown>).browser).toBe('deny')
-    expect((parsed.permission as Record<string, unknown>).doom_loop).toBe('deny')
+    expect(parsed.permission.question).toBe('deny')
+    expect(parsed.permission.browser).toBe('deny')
+    expect(parsed.permission.doom_loop).toBe('deny')
+    expect(parsed.agent.build.description).toBe('custom build note')
+    expect(parsed.agent.build.permission).toEqual(parsed.permission)
+    expect(parsed.agent.other).toEqual({ mode: 'subagent' })
+  })
+
+  test('getOpenCodeFailureReason fails zero-exit NDJSON errors with no produced changes and uses 143 for SIGTERM', () => {
+    expect(SIGTERM_EXIT_CODE).toBe(143)
+    expect(
+      getOpenCodeFailureReason({
+        exitCode: 0,
+        signal: null,
+        errorMessage: 'Invalid API key',
+        hasWorkingTreeChanges: false,
+        hasNewCommits: false,
+      }),
+    ).toBe('Invalid API key')
+    expect(
+      getOpenCodeFailureReason({
+        exitCode: 0,
+        signal: null,
+        errorMessage: 'Transient warning',
+        hasWorkingTreeChanges: false,
+        hasNewCommits: true,
+      }),
+    ).toBeNull()
+    expect(
+      getOpenCodeFailureReason({
+        exitCode: 0,
+        signal: null,
+        errorMessage: null,
+        hasWorkingTreeChanges: false,
+        hasNewCommits: false,
+      }),
+    ).toBeNull()
+    expect(
+      getOpenCodeFailureReason({
+        exitCode: 1,
+        signal: null,
+        errorMessage: null,
+        hasWorkingTreeChanges: true,
+        hasNewCommits: true,
+      }),
+    ).toContain('exited with code 1')
   })
 
   test('strips non-allowlisted host env vars and blocks lockdown overrides from providerEnv', () => {

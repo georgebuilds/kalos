@@ -2,7 +2,13 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { FALLBACK_MODEL_ID, getProviderEnvVar, parseOpenCodeModelId } from '@kalos/shared/models'
 import { cloneRepo, createBranch, commitAll, pushBranch, hasChanges } from './git.js'
-import { resolveAgentSummary, runOpenCode, stopActiveOpenCodeProcess } from './opencode.js'
+import {
+  SIGTERM_EXIT_CODE,
+  getOpenCodeFailureReason,
+  resolveAgentSummary,
+  runOpenCode,
+  stopActiveOpenCodeProcess,
+} from './opencode.js'
 import { openPullRequest } from './pr.js'
 import { installToolchain } from './runtime.js'
 import {
@@ -54,7 +60,7 @@ process.on('SIGTERM', () => {
   console.log('[agent] received SIGTERM, shutting down')
   void stopActiveOpenCodeProcess().finally(() => {
     console.log('PR_URL=')
-    process.exit(0)
+    process.exit(SIGTERM_EXIT_CODE)
   })
 })
 
@@ -156,14 +162,30 @@ async function main(): Promise<void> {
     process.exit(result.exitCode ?? 1)
   }
 
+  const workingTreeDirty = hasChanges(WORKSPACE)
   // Commit anything OpenCode left uncommitted in the working tree.
-  if (hasChanges(WORKSPACE)) {
+  if (workingTreeDirty) {
     const summary = env.TASK_DESCRIPTION.slice(0, 60)
     commitAll(`kalos: ${summary}`, WORKSPACE)
   }
 
-  // If neither OpenCode nor we committed anything, there is no PR to open.
+  // If neither OpenCode nor we committed anything, fail if OpenCode emitted an
+  // NDJSON error event (so provider errors are not silently marked completed);
+  // otherwise exit cleanly without opening a PR.
   const finalHead = currentHeadSha(WORKSPACE)
+  const failureReason = getOpenCodeFailureReason({
+    exitCode: result.exitCode,
+    signal: result.signal,
+    errorMessage: result.errorMessage,
+    hasWorkingTreeChanges: workingTreeDirty,
+    hasNewCommits: finalHead !== baseHead,
+  })
+  if (failureReason) {
+    console.error(`[agent] OpenCode error: ${failureReason}`)
+    console.log('PR_URL=')
+    process.exit(1)
+  }
+
   if (finalHead === baseHead) {
     console.log('[agent] No commits produced, exiting without PR')
     console.log('PR_URL=')
