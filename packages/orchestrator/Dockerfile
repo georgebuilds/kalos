@@ -1,4 +1,4 @@
-FROM node:22-slim
+FROM node:26-slim
 
 # git + ca-certificates are only used by the orchestrator's startup wizard /
 # health checks; nothing in the request path shells out.
