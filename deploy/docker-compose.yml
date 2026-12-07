@@ -11,6 +11,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - kalos-data:/app/packages/orchestrator/data
       - ./kalos.pem:/app/kalos.pem:ro
+      # Optional: mount a chmod 600 `opencode auth export --standalone` bundle
+      # and set KALOS_OPENCODE_AUTH_FILE=/app/opencode-auth.json in .env.
+      # - ./opencode-auth.json:/app/opencode-auth.json:ro
     env_file: .env
     environment:
       - EXECUTOR=docker

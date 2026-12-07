@@ -3,6 +3,7 @@ import { mkdtempSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
+import { PROVIDER_ENV_MAP } from '@kalos/shared/models'
 import type { Task } from '../db/index.js'
 
 vi.mock('../github/auth.js', () => ({
@@ -10,7 +11,10 @@ vi.mock('../github/auth.js', () => ({
   getCachedInstallationToken: async () => 'ghs_test_token',
 }))
 
-const { buildAgentEnv, ChildProcessExecutor } = await import('./child-process.js')
+const { SAFE_HOST_ENV_ALLOWLIST, buildAgentEnv, ChildProcessExecutor } =
+  await import('./child-process.js')
+
+const ALL_PROVIDER_ENV_VARS = Array.from(new Set(Object.values(PROVIDER_ENV_MAP)))
 
 const SAMPLE_TASK: Task = {
   id: 'TASK01',
@@ -19,7 +23,7 @@ const SAMPLE_TASK: Task = {
   description: 'Fix bug',
   status: 'running',
   branch: 'kalos/task-TASK01',
-  modelId: 'opus-4.7',
+  modelId: 'anthropic/claude-opus-4-7',
   prUrl: null,
   containerId: null,
   createdAt: Date.now(),
@@ -38,31 +42,54 @@ function makeTempDir(): string {
   return d
 }
 
+function clearTestEnv(): void {
+  for (const key of ALL_PROVIDER_ENV_VARS) delete process.env[key]
+  delete process.env.KALOS_OPENCODE_AUTH_FILE
+  delete process.env.KALOS_OPENCODE_CONFIG_CONTENT
+  delete process.env.KALOS_OPENCODE_CONFIG_FILE
+  delete process.env.KALOS_WORKSPACE_ROOT
+  delete process.env.KALOS_TOOLCHAIN_DIR
+}
+
 beforeEach(() => {
+  clearTestEnv()
   process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
 })
 
 afterEach(() => {
+  clearTestEnv()
   for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 describe('buildAgentEnv', () => {
-  test('only forwards allowlisted host env vars and strips orchestrator secrets', () => {
+  test('only forwards allowlisted host env vars and strips secrets and host XDG_* paths', () => {
+    expect(SAFE_HOST_ENV_ALLOWLIST.has('XDG_CONFIG_HOME')).toBe(false)
+    expect(SAFE_HOST_ENV_ALLOWLIST.has('XDG_CACHE_HOME')).toBe(false)
+    expect(SAFE_HOST_ENV_ALLOWLIST.has('XDG_DATA_HOME')).toBe(false)
+    expect(SAFE_HOST_ENV_ALLOWLIST.has('XDG_STATE_HOME')).toBe(false)
+
     const env = buildAgentEnv(
       SAMPLE_TASK,
       {
-        githubToken: 'ghs_tok',
-        anthropicApiKey: 'sk-ant-agent',
+        secretsFile: '/tmp/ws-root/.secrets-TASK01.json',
         workspace: '/tmp/ws',
         toolchainDir: '/tmp/mise',
+        modelId: 'anthropic/claude-opus-4-7',
       },
       {
         PATH: '/usr/bin:/bin',
         HOME: '/home/kalos',
         LANG: 'en_US.UTF-8',
+        XDG_CONFIG_HOME: '/home/kalos/.config',
+        XDG_CACHE_HOME: '/home/kalos/.cache',
+        XDG_DATA_HOME: '/home/kalos/.local/share',
+        XDG_STATE_HOME: '/home/kalos/.local/state',
         KALOS_API_KEY: 'must-not-leak',
         GITHUB_WEBHOOK_SECRET: 'must-not-leak',
         GITHUB_APP_PRIVATE_KEY: '-----BEGIN RSA PRIVATE KEY-----',
+        ANTHROPIC_API_KEY: 'must-not-leak-via-env',
+        OPENAI_API_KEY: 'must-not-leak-via-env',
+        GITHUB_TOKEN: 'must-not-leak-via-env',
         AWS_SECRET_ACCESS_KEY: 'must-not-leak',
       },
     )
@@ -71,15 +98,22 @@ describe('buildAgentEnv', () => {
     expect(env.HOME).toBe('/home/kalos')
     expect(env.LANG).toBe('en_US.UTF-8')
 
+    expect(env.XDG_CONFIG_HOME).toBeUndefined()
+    expect(env.XDG_CACHE_HOME).toBeUndefined()
+    expect(env.XDG_DATA_HOME).toBeUndefined()
+    expect(env.XDG_STATE_HOME).toBeUndefined()
+
     expect(env.KALOS_API_KEY).toBeUndefined()
     expect(env.GITHUB_WEBHOOK_SECRET).toBeUndefined()
     expect(env.GITHUB_APP_PRIVATE_KEY).toBeUndefined()
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined()
+    expect(env.OPENAI_API_KEY).toBeUndefined()
+    expect(env.GITHUB_TOKEN).toBeUndefined()
     expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined()
 
     expect(env.TASK_ID).toBe('TASK01')
-    expect(env.GITHUB_TOKEN).toBe('ghs_tok')
-    expect(env.ANTHROPIC_API_KEY).toBe('sk-ant-agent')
-    expect(env.KALOS_MODEL_ID).toBe('opus-4.7')
+    expect(env.KALOS_SECRETS_FILE).toBe('/tmp/ws-root/.secrets-TASK01.json')
+    expect(env.KALOS_MODEL_ID).toBe('anthropic/claude-opus-4-7')
     expect(env.AGENT_WORKSPACE).toBe('/tmp/ws')
     expect(env.MISE_DATA_DIR).toBe('/tmp/mise')
     expect(env.CHECKOUT_EXISTING_BRANCH).toBeUndefined()
@@ -89,8 +123,7 @@ describe('buildAgentEnv', () => {
     const env = buildAgentEnv(
       { ...SAMPLE_TASK, ciFixAttempts: 1 },
       {
-        githubToken: 'ghs_tok',
-        anthropicApiKey: 'sk-ant-agent',
+        secretsFile: '/tmp/ws-root/.secrets-TASK01.json',
         workspace: '/tmp/ws',
         toolchainDir: '/tmp/mise',
       },
@@ -101,11 +134,93 @@ describe('buildAgentEnv', () => {
   })
 })
 
+describe('ChildProcessExecutor secret file delivery', () => {
+  test('writes 0600 provider-scoped secret JSON to KALOS_SECRETS_FILE and cleans up after exit', async () => {
+    const wsRoot = makeTempDir()
+    const miseDir = makeTempDir()
+    process.env.KALOS_WORKSPACE_ROOT = wsRoot
+    process.env.KALOS_TOOLCHAIN_DIR = miseDir
+    process.env.OPENAI_API_KEY = 'sk-openai-target'
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-unrelated'
+
+    const script = [
+      "const fs = require('node:fs');",
+      'const f = process.env.KALOS_SECRETS_FILE;',
+      'const mode = fs.statSync(f).mode & 0o777;',
+      "const content = JSON.parse(fs.readFileSync(f, 'utf8'));",
+      'console.log(JSON.stringify({',
+      '  secretsFile: f,',
+      '  mode,',
+      '  content,',
+      '  envHasGithub: Boolean(process.env.GITHUB_TOKEN),',
+      '  envHasOpenai: Boolean(process.env.OPENAI_API_KEY),',
+      '  envHasAnthropic: Boolean(process.env.ANTHROPIC_API_KEY),',
+      '  envHasXdgData: Boolean(process.env.XDG_DATA_HOME),',
+      '}));',
+    ].join(' ')
+
+    const executor = new ChildProcessExecutor({
+      spawnCommand: { command: process.execPath, args: ['-e', script] },
+    })
+
+    const { executionId } = await executor.run({
+      ...SAMPLE_TASK,
+      id: 'TASK99',
+      modelId: 'openai/gpt-6.2-sol',
+    })
+    const result = await executor.wait(executionId)
+
+    expect(result.exitCode).toBe(0)
+    const observed = JSON.parse(result.stdout.trim()) as {
+      secretsFile: string
+      mode: number
+      content: { GITHUB_TOKEN: string; PROVIDER_ENV: Record<string, string> }
+      envHasGithub: boolean
+      envHasOpenai: boolean
+      envHasAnthropic: boolean
+      envHasXdgData: boolean
+    }
+    const expectedSecretsFile = join(wsRoot, '.secrets-TASK99.json')
+    expect(observed.secretsFile).toBe(expectedSecretsFile)
+    expect(observed.mode).toBe(0o600)
+    expect(observed.content).toEqual({
+      GITHUB_TOKEN: 'ghs_test_token',
+      PROVIDER_ENV: { OPENAI_API_KEY: 'sk-openai-target' },
+    })
+    expect(observed.envHasGithub).toBe(false)
+    expect(observed.envHasOpenai).toBe(false)
+    expect(observed.envHasAnthropic).toBe(false)
+    expect(observed.envHasXdgData).toBe(false)
+    expect(existsSync(expectedSecretsFile)).toBe(false)
+
+    await executor.cleanup(executionId)
+    expect(existsSync(join(wsRoot, 'TASK99'))).toBe(false)
+  })
+
+  test('fails fast before creating workspace or secret file when provider credentials are missing', async () => {
+    const wsRoot = makeTempDir()
+    process.env.KALOS_WORKSPACE_ROOT = wsRoot
+
+    const executor = new ChildProcessExecutor()
+    await expect(
+      executor.run({ ...SAMPLE_TASK, id: 'TASKFAIL', modelId: 'google/gemini-4-carbon' }),
+    ).rejects.toThrow(/GOOGLE_GENERATIVE_AI_API_KEY/)
+
+    expect(existsSync(join(wsRoot, 'TASKFAIL'))).toBe(false)
+    expect(existsSync(join(wsRoot, '.secrets-TASKFAIL.json'))).toBe(false)
+  })
+})
+
 describe('ChildProcessExecutor cancellation', () => {
-  test('cleanup terminates process group (escalating to SIGKILL) and deletes workspace', async () => {
-    const ws = makeTempDir()
+  test('cleanup terminates process group (escalating to SIGKILL) and deletes workspace and secrets file', async () => {
+    const wsRoot = makeTempDir()
+    const ws = join(wsRoot, 'TASK01')
+    const secretsFile = join(wsRoot, '.secrets-TASK01.json')
     const marker = join(ws, 'file.txt')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(ws, { recursive: true })
     writeFileSync(marker, 'hello')
+    writeFileSync(secretsFile, '{"GITHUB_TOKEN":"x"}', { mode: 0o600 })
 
     // Spawn a detached child that traps SIGTERM and spawns a grandchild sleep,
     // verifying cleanup escalates to SIGKILL on the process group.
@@ -131,11 +246,12 @@ describe('ChildProcessExecutor cancellation', () => {
 
     const executor = new ChildProcessExecutor({ killGraceMs: 150 })
     // Register the real process directly into the executor's internal map to
-    // exercise cleanup() without invoking tsx / real git / real claude.
+    // exercise cleanup() without invoking tsx / real git / real opencode.
     const executions = (executor as unknown as { executions: Map<string, unknown> }).executions
     executions.set('exec-1', {
       proc,
       workspace: ws,
+      secretsFile,
       allLines: [],
       stdoutText: '',
       stderrText: '',
@@ -148,5 +264,6 @@ describe('ChildProcessExecutor cancellation', () => {
 
     expect(proc.exitCode !== null || proc.signalCode !== null).toBe(true)
     expect(existsSync(ws)).toBe(false)
+    expect(existsSync(secretsFile)).toBe(false)
   })
 })

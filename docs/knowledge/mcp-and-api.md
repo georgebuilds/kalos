@@ -47,7 +47,7 @@ Exposed tools:
 
 ## GitHub Webhooks
 
-- **`pull_request` (`opened`, `synchronize`)**: Fetches the PR diff via the GitHub REST API with the installation token, generates a review via Anthropic's Messages API using the global default model, posts a comment review, and records the result in `pr_reviews`.
+- **`pull_request` (`opened`, `synchronize`)**: Fetches the PR diff via the GitHub REST API with the installation token, pipes the PR metadata and diff (up to 200 KB) over `stdin` into a zero-tool headless `opencode run --standalone --format json --archived --agent kalos-reviewer --model <defaultModelId>` subprocess (enforcing `"permission": { "*": "deny" }` and a 60-second timeout), parses the NDJSON output with `@kalos/shared/opencode-stream`, posts a comment review, and records the result in `pr_reviews`.
 - **`check_run` (`completed` with `failure`, `timed_out`, or `action_required`)**: When triggered on a `kalos/task-*` branch whose task has fewer than `CI_FIX_MAX_ATTEMPTS` retries, queues a follow-up task with the CI output appended, reusing the existing branch and preserving `task.modelId`.
 
 ## Related

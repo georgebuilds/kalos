@@ -1,6 +1,11 @@
 import { createDockerClient, createSingleFileTar } from '../docker/client.js'
 import { getCachedInstallationToken, getGithubConfig } from '../github/auth.js'
 import { config } from '../config.js'
+import {
+  buildAgentSecretsPayload,
+  loadExtraOpenCodeConfigContent,
+  resolveProviderCredentials,
+} from '../credentials.js'
 import { withRetry, sleep } from '../queue/utils.js'
 import type { Task } from '../db/index.js'
 import type { Executor, ExecutionResult } from './executor.js'
@@ -106,8 +111,9 @@ export class DockerExecutor implements Executor {
   }
 
   async run(task: Task): Promise<{ executionId: string }> {
-    const agentApiKey = config.anthropicApiKey
-    if (!agentApiKey) throw new Error('Missing required env var: ANTHROPIC_API_KEY')
+    // Validate least-privilege provider credentials before creating the container.
+    const creds = resolveProviderCredentials(task.modelId)
+    const extraConfigContent = loadExtraOpenCodeConfigContent()
 
     const githubConfig = getGithubConfig()
     const token = await getCachedInstallationToken(githubConfig)
@@ -122,10 +128,9 @@ export class DockerExecutor implements Executor {
         REPO: task.repo,
         BASE_BRANCH: task.baseBranch,
         NEW_BRANCH: task.branch!,
-        // Resolved kalos model id (e.g. "sonnet-4.6"); the agent maps to the
-        // Claude Code --model slug via the shared registry. Worker always
-        // resolves to a non-null value before reaching here.
-        ...(task.modelId ? { KALOS_MODEL_ID: task.modelId } : {}),
+        // Canonical OpenCode provider/model[#variant] identifier.
+        KALOS_MODEL_ID: creds.modelId,
+        ...(extraConfigContent ? { KALOS_OPENCODE_CONFIG_CONTENT: extraConfigContent } : {}),
         // Shared mise cache mounted read-only; runtime.ts falls back to a
         // per-task ephemeral dir if a project needs an unseeded toolchain.
         MISE_DATA_DIR: '/cache/mise',
@@ -139,15 +144,13 @@ export class DockerExecutor implements Executor {
       capDrop: ['ALL'],
     })
 
-    // Inject secrets via an ephemeral 0600 file inside /run/secrets instead of
-    // container Env (which stays visible in `docker inspect` and /proc/1/environ).
-    // The agent reads and unlinks /run/secrets/agent.json at startup.
+    // Inject least-privilege provider-scoped secrets via an ephemeral 0600 file
+    // inside /run/secrets instead of container Env (which stays visible in
+    // `docker inspect` and /proc/1/environ). The agent reads and unlinks
+    // /run/secrets/agent.json immediately at startup.
     try {
       const secretsPayload = Buffer.from(
-        JSON.stringify({
-          GITHUB_TOKEN: token,
-          ANTHROPIC_API_KEY: agentApiKey,
-        }),
+        JSON.stringify(buildAgentSecretsPayload(token, creds)),
         'utf8',
       )
       const secretsTar = createSingleFileTar('agent.json', secretsPayload, {

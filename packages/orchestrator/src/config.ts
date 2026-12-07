@@ -1,5 +1,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { PROVIDER_ENV_MAP, getProviderEnvVar } from '@kalos/shared/models'
+
+const UNIQUE_PROVIDER_ENV_VARS = Array.from(new Set(Object.values(PROVIDER_ENV_MAP)))
 
 function requireInt(name: string, defaultVal: number): number {
   const raw = process.env[name]
@@ -52,8 +55,12 @@ export const config = Object.freeze({
   // Process-executor scratch directories. Each task gets its own subdir under
   // workspaceRoot for the cloned repo; toolchainDir is the shared mise data
   // root so language runtimes are downloaded once and reused across tasks.
-  workspaceRoot: expandHome(process.env.KALOS_WORKSPACE_ROOT ?? '~/.local/share/kalos/workspaces'),
-  toolchainDir: expandHome(process.env.KALOS_TOOLCHAIN_DIR ?? '~/.local/share/kalos/mise'),
+  get workspaceRoot() {
+    return expandHome(process.env.KALOS_WORKSPACE_ROOT ?? '~/.local/share/kalos/workspaces')
+  },
+  get toolchainDir() {
+    return expandHome(process.env.KALOS_TOOLCHAIN_DIR ?? '~/.local/share/kalos/mise')
+  },
   // Docker-executor named volume that backs the mise cache inside the agent
   // container. Auto-created on first task; populated lazily as projects ask
   // for new (lang, version) pairs. Pre-seeded versions baked into the agent
@@ -65,16 +72,47 @@ export const config = Object.freeze({
   get trustProxy() {
     return requireBool('KALOS_TRUST_PROXY', false)
   },
+  // ── OpenCode runtime & multi-provider credentials. Lazy reads. ───────────
+  get opencodeBin() {
+    const raw = process.env.KALOS_OPENCODE_BIN?.trim()
+    return raw && raw.length > 0 ? raw : 'opencode'
+  },
+  get opencodeAuthFile() {
+    const raw = process.env.KALOS_OPENCODE_AUTH_FILE?.trim()
+    return raw && raw.length > 0 ? expandHome(raw) : undefined
+  },
+  get opencodeConfigContent() {
+    const raw = process.env.KALOS_OPENCODE_CONFIG_CONTENT?.trim()
+    return raw && raw.length > 0 ? raw : undefined
+  },
+  get opencodeConfigFile() {
+    const raw = process.env.KALOS_OPENCODE_CONFIG_FILE?.trim()
+    return raw && raw.length > 0 ? expandHome(raw) : undefined
+  },
+  /** All configured provider API keys indexed by their environment variable name. */
+  get providerApiKeys(): Record<string, string> {
+    const keys: Record<string, string> = {}
+    for (const envVar of UNIQUE_PROVIDER_ENV_VARS) {
+      const val = process.env[envVar]?.trim()
+      if (val && val.length > 0) {
+        keys[envVar] = val
+      }
+    }
+    return keys
+  },
+  /** Look up the configured direct API key for a canonical OpenCode provider prefix. */
+  getProviderApiKey(provider: string): string | undefined {
+    const envVar = getProviderEnvVar(provider)
+    if (!envVar) return undefined
+    const val = process.env[envVar]?.trim()
+    return val && val.length > 0 ? val : undefined
+  },
   // ── Wizard-mutable. Lazy reads. ──────────────────────────────────────────
   get kalosApiKey() {
     return process.env.KALOS_API_KEY
   },
   get githubWebhookSecret() {
     return process.env.GITHUB_WEBHOOK_SECRET
-  },
-  // Anthropic-only — Kalos drives Claude Code, which only speaks Anthropic.
-  get anthropicApiKey() {
-    return process.env.ANTHROPIC_API_KEY
   },
   get githubAppId() {
     return process.env.GITHUB_APP_ID

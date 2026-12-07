@@ -1,16 +1,47 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest'
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PROVIDER_ENV_MAP } from '@kalos/shared/models'
+
+const { mockGetDefaultModelId } = vi.hoisted(() => ({
+  mockGetDefaultModelId: vi.fn<() => string | null>(() => 'anthropic/claude-sonnet-5-5'),
+}))
 
 vi.mock('../db/index.js', () => ({
   getSetting: () => null,
   getRecentTasks: () => [],
-  getDefaultModelId: () => 'sonnet-4.6',
+  getDefaultModelId: mockGetDefaultModelId,
 }))
 
 const { uiRouter, createSessionToken, verifySessionToken } = await import('./ui.js')
 
-beforeEach(() => {
+const ALL_PROVIDER_ENV_VARS = Array.from(new Set(Object.values(PROVIDER_ENV_MAP)))
+const tmpDirs: string[] = []
+
+function makeTempDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'kalos-ui-test-'))
+  tmpDirs.push(d)
+  return d
+}
+
+function clearEnv(): void {
   delete process.env.KALOS_API_KEY
   delete process.env.KALOS_TRUST_PROXY
+  delete process.env.KALOS_OPENCODE_AUTH_FILE
+  delete process.env.KALOS_OPENCODE_CONFIG_CONTENT
+  delete process.env.KALOS_OPENCODE_CONFIG_FILE
+  for (const key of ALL_PROVIDER_ENV_VARS) delete process.env[key]
+}
+
+beforeEach(() => {
+  clearEnv()
+  mockGetDefaultModelId.mockReturnValue('anthropic/claude-sonnet-5-5')
+})
+
+afterEach(() => {
+  clearEnv()
+  for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 describe('dashboard HMAC session cookie', () => {
@@ -88,5 +119,78 @@ describe('dashboard HMAC session cookie', () => {
     process.env.KALOS_API_KEY = 'secret-key'
     const res = await uiRouter.request('http://localhost:3000/?key=wrong')
     expect(res.status).toBe(401)
+  })
+})
+
+describe('/ui/data provider-aware checkEnv', () => {
+  test('reports masked provider key for the active default model provider', async () => {
+    mockGetDefaultModelId.mockReturnValue('openai/gpt-6.2-sol')
+    process.env.OPENAI_API_KEY = 'sk-proj-1234567890-wxyz'
+
+    const res = await uiRouter.request('http://localhost:3000/ui/data')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      env: Array<{ key: string; ok: boolean; detail: string }>
+      defaultModel: { id: string; label: string }
+    }
+
+    expect(body.defaultModel).toEqual({ id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol' })
+    expect(body.env[0]).toEqual({
+      key: 'OPENAI_API_KEY',
+      ok: true,
+      detail: 'sk-p••••wxyz',
+    })
+  })
+
+  test('reports auth file status when opencode-go default model is backed by KALOS_OPENCODE_AUTH_FILE', async () => {
+    mockGetDefaultModelId.mockReturnValue('opencode-go/deepseek-v4.1-flash')
+    const dir = makeTempDir()
+    const authFile = join(dir, 'opencode-auth.json')
+    writeFileSync(
+      authFile,
+      JSON.stringify([
+        {
+          id: 'acc_1',
+          integrationID: 'opencode',
+          label: 'Go',
+          active: true,
+          value: { type: 'key', key: 'secret' },
+        },
+      ]),
+    )
+    process.env.KALOS_OPENCODE_AUTH_FILE = authFile
+
+    const res = await uiRouter.request('http://localhost:3000/ui/data')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      env: Array<{ key: string; ok: boolean; detail: string }>
+    }
+
+    expect(body.env[0]).toEqual({
+      key: 'OPENCODE_API_KEY',
+      ok: true,
+      detail: 'auth file (opencode-auth.json)',
+    })
+  })
+
+  test('normalizes legacy default model IDs and reports missing provider credentials', async () => {
+    mockGetDefaultModelId.mockReturnValue('sonnet-4.6')
+
+    const res = await uiRouter.request('http://localhost:3000/ui/data')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      env: Array<{ key: string; ok: boolean; detail: string }>
+      defaultModel: { id: string; label: string }
+    }
+
+    expect(body.defaultModel).toEqual({
+      id: 'anthropic/claude-sonnet-4-6',
+      label: 'Claude Sonnet 4.6',
+    })
+    expect(body.env[0]).toEqual({
+      key: 'ANTHROPIC_API_KEY',
+      ok: false,
+      detail: 'missing',
+    })
   })
 })

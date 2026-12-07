@@ -60,13 +60,59 @@ read -rp "Press Enter once kalos.pem is in place, or Ctrl-C to abort..."
 chmod 600 "${REPO_ROOT}/kalos.pem"
 ok "kalos.pem found"
 
+# ── AI Provider ─────────────────────────────────────────────────────────────
+echo ""
+info "Configure AI provider (OpenCode)"
+echo "  1. OpenCode / OpenCode Go  (OPENCODE_API_KEY)"
+echo "  2. Anthropic               (ANTHROPIC_API_KEY)"
+echo "  3. OpenAI                  (OPENAI_API_KEY)"
+echo "  4. Google Gemini           (GOOGLE_GENERATIVE_AI_API_KEY)"
+echo "  5. OpenRouter              (OPENROUTER_API_KEY)"
+echo "  6. OpenCode auth export    (KALOS_OPENCODE_AUTH_FILE)"
+echo ""
+prompt PROVIDER_CHOICE "Select provider [1-6]" "2"
+
+PROVIDER_ENV_LINE=""
+case "${PROVIDER_CHOICE}" in
+  1)
+    prompt_secret OPENCODE_API_KEY "OpenCode API key"
+    PROVIDER_ENV_LINE="OPENCODE_API_KEY=${OPENCODE_API_KEY}"
+    ;;
+  2)
+    prompt_secret ANTHROPIC_API_KEY "Anthropic API key (sk-ant-...)"
+    PROVIDER_ENV_LINE="ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
+    ;;
+  3)
+    prompt_secret OPENAI_API_KEY "OpenAI API key (sk-...)"
+    PROVIDER_ENV_LINE="OPENAI_API_KEY=${OPENAI_API_KEY}"
+    ;;
+  4)
+    prompt_secret GOOGLE_GENERATIVE_AI_API_KEY "Google Gemini API key"
+    PROVIDER_ENV_LINE="GOOGLE_GENERATIVE_AI_API_KEY=${GOOGLE_GENERATIVE_AI_API_KEY}"
+    ;;
+  5)
+    prompt_secret OPENROUTER_API_KEY "OpenRouter API key (sk-or-...)"
+    PROVIDER_ENV_LINE="OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
+    ;;
+  6)
+    echo "  Upload your auth export JSON (opencode auth export --standalone > opencode-auth.json):"
+    echo "  scp opencode-auth.json root@\$(hostname -I | awk '{print \$1}'):${REPO_ROOT}/opencode-auth.json"
+    echo ""
+    read -rp "Press Enter once opencode-auth.json is in place, or Ctrl-C to abort..."
+    [[ -f "${REPO_ROOT}/opencode-auth.json" ]] || die "opencode-auth.json not found at ${REPO_ROOT}/opencode-auth.json"
+    chmod 600 "${REPO_ROOT}/opencode-auth.json"
+    ok "opencode-auth.json found (uncomment ./opencode-auth.json volume in deploy/docker-compose.yml)"
+    PROVIDER_ENV_LINE="KALOS_OPENCODE_AUTH_FILE=/app/opencode-auth.json"
+    ;;
+  *)
+    die "Invalid provider choice: ${PROVIDER_CHOICE}"
+    ;;
+esac
+
 # ── Environment ─────────────────────────────────────────────────────────────
 echo ""
-info "Configure environment"
+info "Configure GitHub App and worker settings"
 
-prompt_secret ANTHROPIC_API_KEY "Anthropic API key (sk-ant-…)"
-
-echo ""
 prompt GITHUB_APP_ID           "GitHub App ID"
 prompt GITHUB_INSTALLATION_ID  "GitHub Installation ID"
 prompt_secret GITHUB_WEBHOOK_SECRET "GitHub Webhook secret"
@@ -87,7 +133,7 @@ cat > "${REPO_ROOT}/.env" <<EOF
 PORT=3000
 EXECUTOR=docker
 
-ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+${PROVIDER_ENV_LINE}
 
 GITHUB_APP_ID=${GITHUB_APP_ID}
 GITHUB_APP_PRIVATE_KEY_PATH=/app/kalos.pem

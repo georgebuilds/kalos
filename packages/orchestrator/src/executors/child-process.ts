@@ -1,11 +1,16 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
-import { mkdirSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { ulid } from 'ulid'
 import { getCachedInstallationToken, getGithubConfig } from '../github/auth.js'
 import { config } from '../config.js'
+import {
+  buildAgentSecretsPayload,
+  loadExtraOpenCodeConfigContent,
+  resolveProviderCredentials,
+} from '../credentials.js'
 import type { Task } from '../db/index.js'
 import type { Executor, ExecutionResult } from './executor.js'
 
@@ -16,7 +21,8 @@ const DEFAULT_KILL_GRACE_MS = 5000
 /**
  * Explicit allowlist of host environment variables forwarded to the agent
  * child process. Keeps orchestrator secrets (KALOS_API_KEY,
- * GITHUB_WEBHOOK_SECRET, GITHUB_APP_PRIVATE_KEY, etc.) out of agent env.
+ * GITHUB_WEBHOOK_SECRET, GITHUB_APP_PRIVATE_KEY, provider API keys) and host
+ * XDG_* paths (opencode.db / opencode.jsonc) out of agent env.
  */
 export const SAFE_HOST_ENV_ALLOWLIST = new Set([
   'PATH',
@@ -31,9 +37,6 @@ export const SAFE_HOST_ENV_ALLOWLIST = new Set([
   'TMPDIR',
   'TEMP',
   'TMP',
-  'XDG_CONFIG_HOME',
-  'XDG_CACHE_HOME',
-  'XDG_DATA_HOME',
   'NODE_EXTRA_CA_CERTS',
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
@@ -48,10 +51,12 @@ export const SAFE_HOST_ENV_ALLOWLIST = new Set([
 export function buildAgentEnv(
   task: Task,
   opts: {
-    githubToken: string
-    anthropicApiKey: string
+    secretsFile: string
     workspace: string
     toolchainDir: string
+    modelId?: string | undefined
+    opencodeBin?: string | undefined
+    opencodeConfigContent?: string | undefined
   },
   hostEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
@@ -63,6 +68,7 @@ export function buildAgentEnv(
   }
 
   const isCiFix = task.ciFixAttempts > 0
+  const resolvedModelId = opts.modelId ?? task.modelId
   return {
     ...baseEnv,
     TASK_ID: task.id,
@@ -70,10 +76,13 @@ export function buildAgentEnv(
     REPO: task.repo,
     BASE_BRANCH: task.baseBranch,
     NEW_BRANCH: task.branch!,
-    GITHUB_TOKEN: opts.githubToken,
-    ANTHROPIC_API_KEY: opts.anthropicApiKey,
-    // Resolved kalos model id; agent maps to Claude Code --model slug.
-    ...(task.modelId ? { KALOS_MODEL_ID: task.modelId } : {}),
+    KALOS_SECRETS_FILE: opts.secretsFile,
+    // Canonical OpenCode provider/model[#variant] identifier.
+    ...(resolvedModelId ? { KALOS_MODEL_ID: resolvedModelId } : {}),
+    ...(opts.opencodeBin ? { KALOS_OPENCODE_BIN: opts.opencodeBin } : {}),
+    ...(opts.opencodeConfigContent
+      ? { KALOS_OPENCODE_CONFIG_CONTENT: opts.opencodeConfigContent }
+      : {}),
     AGENT_WORKSPACE: opts.workspace,
     MISE_DATA_DIR: opts.toolchainDir,
     ...(isCiFix ? { CHECKOUT_EXISTING_BRANCH: '1', FORCE_PUSH: '1' } : {}),
@@ -141,40 +150,72 @@ async function terminateProcessGroup(proc: AgentChildProcess, graceMs: number): 
 export class ChildProcessExecutor implements Executor {
   private executions = new Map<string, ChildExecution>()
   private readonly killGraceMs: number
+  private readonly spawnCommand: { command: string; args: string[] }
 
-  constructor(opts: { killGraceMs?: number } = {}) {
+  constructor(
+    opts: {
+      killGraceMs?: number
+      spawnCommand?: { command: string; args: string[] }
+    } = {},
+  ) {
     this.killGraceMs = opts.killGraceMs ?? DEFAULT_KILL_GRACE_MS
+    this.spawnCommand = opts.spawnCommand ?? {
+      command: 'npx',
+      args: ['tsx', 'packages/agent/src/index.ts'],
+    }
   }
 
   async run(task: Task): Promise<{ executionId: string }> {
-    const agentApiKey = config.anthropicApiKey
-    if (!agentApiKey) throw new Error('Missing required env var: ANTHROPIC_API_KEY')
+    // Validate least-privilege provider credentials before preparing the run.
+    const creds = resolveProviderCredentials(task.modelId)
+    const extraConfigContent = loadExtraOpenCodeConfigContent()
 
     const githubConfig = getGithubConfig()
     const token = await getCachedInstallationToken(githubConfig)
 
     // Per-task workspace lives under config.workspaceRoot. The shared mise
     // data dir lets every task reuse downloaded language runtimes.
-    const workspace = join(config.workspaceRoot, task.id)
+    const workspaceRoot = config.workspaceRoot
+    const workspace = join(workspaceRoot, task.id)
+    const toolchainDir = config.toolchainDir
     mkdirSync(workspace, { recursive: true })
-    mkdirSync(config.toolchainDir, { recursive: true })
+    mkdirSync(toolchainDir, { recursive: true })
+
+    // Deliver least-privilege credentials via an ephemeral 0600 file rather
+    // than child process env (keeping secrets out of /proc/<pid>/environ).
+    // The agent reads and unlinks it immediately at startup; we also delete
+    // it on spawn failure, process exit, and cleanup() as a safeguard.
+    const secretsFile = join(workspaceRoot, `.secrets-${task.id}.json`)
+    writeFileSync(secretsFile, JSON.stringify(buildAgentSecretsPayload(token, creds)), {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
+    chmodSync(secretsFile, 0o600)
 
     const env = buildAgentEnv(task, {
-      githubToken: token,
-      anthropicApiKey: agentApiKey,
+      secretsFile,
       workspace,
-      toolchainDir: config.toolchainDir,
+      toolchainDir,
+      modelId: creds.modelId,
+      opencodeBin: process.env.KALOS_OPENCODE_BIN?.trim() || undefined,
+      opencodeConfigContent: extraConfigContent,
     })
 
-    const proc = spawn('npx', ['tsx', 'packages/agent/src/index.ts'], {
-      cwd: process.cwd(),
-      env,
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    let proc: AgentChildProcess
+    try {
+      proc = spawn(this.spawnCommand.command, this.spawnCommand.args, {
+        cwd: process.cwd(),
+        env,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (err) {
+      rmSync(secretsFile, { force: true })
+      throw err
+    }
 
     const id = ulid()
-    const exec = new ChildExecution(proc, workspace)
+    const exec = new ChildExecution(proc, workspace, secretsFile)
     this.executions.set(id, exec)
 
     exec.start().catch((err: unknown) => {
@@ -222,6 +263,15 @@ export class ChildProcessExecutor implements Executor {
     await terminateProcessGroup(exec.proc, this.killGraceMs)
 
     try {
+      rmSync(exec.secretsFile, { force: true })
+    } catch (err) {
+      console.warn(
+        `[child-process-executor] failed to remove secrets file ${exec.secretsFile}:`,
+        err,
+      )
+    }
+
+    try {
       rmSync(exec.workspace, { recursive: true, force: true })
     } catch (err) {
       console.warn(`[child-process-executor] failed to remove workspace ${exec.workspace}:`, err)
@@ -234,6 +284,7 @@ export class ChildProcessExecutor implements Executor {
 class ChildExecution {
   readonly proc: AgentChildProcess
   readonly workspace: string
+  readonly secretsFile: string
   readonly allLines: string[] = []
   stdoutText = ''
   stderrText = ''
@@ -246,9 +297,10 @@ class ChildExecution {
     return this._notifier.promise
   }
 
-  constructor(proc: AgentChildProcess, workspace: string) {
+  constructor(proc: AgentChildProcess, workspace: string, secretsFile: string) {
     this.proc = proc
     this.workspace = workspace
+    this.secretsFile = secretsFile
   }
 
   private notify(): void {
@@ -286,6 +338,11 @@ class ChildExecution {
       }
       this.proc.once('exit', (exitCode) => resolve(exitCode ?? -1))
     })
+    try {
+      rmSync(this.secretsFile, { force: true })
+    } catch {
+      // Best-effort safeguard in case the agent crashed before unlinking.
+    }
     this.done = true
     this.exitCode = code
     this.notify()

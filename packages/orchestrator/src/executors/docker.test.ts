@@ -1,4 +1,8 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest'
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PROVIDER_ENV_MAP } from '@kalos/shared/models'
 import type { Task } from '../db/index.js'
 
 const {
@@ -43,6 +47,15 @@ vi.mock('../github/auth.js', () => ({
 const { DockerExecutor } = await import('./docker.js')
 const { createSingleFileTar } = await import('../docker/client.js')
 
+const ALL_PROVIDER_ENV_VARS = Array.from(new Set(Object.values(PROVIDER_ENV_MAP)))
+const tmpDirs: string[] = []
+
+function makeTempDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'kalos-docker-test-'))
+  tmpDirs.push(d)
+  return d
+}
+
 const SAMPLE_TASK: Task = {
   id: 'TASK01',
   repo: 'owner/repo',
@@ -50,7 +63,7 @@ const SAMPLE_TASK: Task = {
   description: 'Fix bug',
   status: 'running',
   branch: 'kalos/task-TASK01',
-  modelId: 'sonnet-4.6',
+  modelId: 'anthropic/claude-sonnet-5-5',
   prUrl: null,
   containerId: null,
   createdAt: Date.now(),
@@ -61,6 +74,14 @@ const SAMPLE_TASK: Task = {
   parentTaskId: null,
 }
 
+function clearProviderEnv(): void {
+  for (const key of ALL_PROVIDER_ENV_VARS) delete process.env[key]
+  delete process.env.KALOS_OPENCODE_AUTH_FILE
+  delete process.env.KALOS_OPENCODE_CONFIG_CONTENT
+  delete process.env.KALOS_OPENCODE_CONFIG_FILE
+  delete process.env.AGENT_MEMORY_MB
+}
+
 beforeEach(() => {
   mockCreateContainer.mockClear()
   mockPutContainerArchive.mockClear()
@@ -69,8 +90,13 @@ beforeEach(() => {
   mockRemoveContainer.mockClear()
   mockInspectContainer.mockClear()
   mockGetContainerLogs.mockClear()
+  clearProviderEnv()
   process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
-  delete process.env.AGENT_MEMORY_MB
+})
+
+afterEach(() => {
+  clearProviderEnv()
+  for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 function extractTarSingleFile(tar: Buffer): {
@@ -91,7 +117,10 @@ function extractTarSingleFile(tar: Buffer): {
 }
 
 describe('DockerExecutor', () => {
-  test('injects secrets via /run/secrets/agent.json tar, mounts mise :ro, and defaults to 2048 MB RAM', async () => {
+  test('injects least-privilege provider-scoped secrets via /run/secrets/agent.json tar, mounts mise :ro, and defaults to 2048 MB RAM', async () => {
+    process.env.OPENAI_API_KEY = 'sk-openai-unrelated'
+    process.env.OPENCODE_API_KEY = 'sk-opencode-unrelated'
+
     const exec = new DockerExecutor()
     const { executionId } = await exec.run(SAMPLE_TASK)
     expect(executionId).toBe('container-123')
@@ -101,7 +130,10 @@ describe('DockerExecutor', () => {
     const createOpts = (mockCreateContainer.mock.calls[0] as unknown as [any])[0]
     expect(createOpts.env.GITHUB_TOKEN).toBeUndefined()
     expect(createOpts.env.ANTHROPIC_API_KEY).toBeUndefined()
+    expect(createOpts.env.OPENAI_API_KEY).toBeUndefined()
+    expect(createOpts.env.OPENCODE_API_KEY).toBeUndefined()
     expect(createOpts.env.TASK_ID).toBe('TASK01')
+    expect(createOpts.env.KALOS_MODEL_ID).toBe('anthropic/claude-sonnet-5-5')
     expect(createOpts.binds).toEqual(['kalos-mise-cache:/cache/mise:ro'])
     expect(createOpts.memoryBytes).toBe(2048 * 1024 * 1024)
     expect(createOpts.capDrop).toEqual(['ALL'])
@@ -122,8 +154,83 @@ describe('DockerExecutor', () => {
     expect(entry.gid).toBe(1000)
     expect(JSON.parse(entry.content)).toEqual({
       GITHUB_TOKEN: 'ghs_test_token',
-      ANTHROPIC_API_KEY: 'sk-ant-test',
+      PROVIDER_ENV: {
+        ANTHROPIC_API_KEY: 'sk-ant-test',
+      },
     })
+  })
+
+  test('injects filtered OPENCODE_AUTH_EXPORT for opencode-go tasks without exposing unrelated integrations', async () => {
+    delete process.env.ANTHROPIC_API_KEY
+    const dir = makeTempDir()
+    const authFile = join(dir, 'opencode-auth.json')
+    writeFileSync(
+      authFile,
+      JSON.stringify([
+        {
+          id: 'acc_go',
+          integrationID: 'opencode',
+          label: 'OpenCode Go',
+          active: true,
+          value: { type: 'key', key: 'oc-secret' },
+        },
+        {
+          id: 'acc_oai',
+          integrationID: 'openai',
+          label: 'OpenAI',
+          active: true,
+          value: { type: 'key', key: 'oai-secret' },
+        },
+      ]),
+    )
+    process.env.KALOS_OPENCODE_AUTH_FILE = authFile
+
+    const exec = new DockerExecutor()
+    const { executionId } = await exec.run({
+      ...SAMPLE_TASK,
+      modelId: 'opencode-go/deepseek-v4.1-flash',
+    })
+    await exec.wait(executionId)
+
+    const [, , tarBuf] = mockPutContainerArchive.mock.calls[0] as unknown as [
+      string,
+      string,
+      Buffer,
+    ]
+    const payload = JSON.parse(extractTarSingleFile(tarBuf).content) as {
+      GITHUB_TOKEN: string
+      PROVIDER_ENV: Record<string, string>
+      OPENCODE_AUTH_EXPORT?: string
+    }
+    expect(payload.GITHUB_TOKEN).toBe('ghs_test_token')
+    expect(payload.PROVIDER_ENV).toEqual({})
+    expect(payload.OPENCODE_AUTH_EXPORT).toBeDefined()
+    const authEntries = JSON.parse(payload.OPENCODE_AUTH_EXPORT!) as Array<{
+      integrationID: string
+    }>
+    expect(authEntries).toHaveLength(1)
+    expect(authEntries[0]!.integrationID).toBe('opencode')
+  })
+
+  test('fails fast before container creation when resolved provider credentials are missing', async () => {
+    const exec = new DockerExecutor()
+    await expect(exec.run({ ...SAMPLE_TASK, modelId: 'openai/gpt-6.2-sol' })).rejects.toThrow(
+      /OPENAI_API_KEY/,
+    )
+    expect(mockCreateContainer).not.toHaveBeenCalled()
+    expect(mockPutContainerArchive).not.toHaveBeenCalled()
+  })
+
+  test('forwards KALOS_OPENCODE_CONFIG_CONTENT into container env when configured', async () => {
+    const cfg = JSON.stringify({ provider: { custom: {} } })
+    process.env.KALOS_OPENCODE_CONFIG_CONTENT = cfg
+
+    const exec = new DockerExecutor()
+    const { executionId } = await exec.run(SAMPLE_TASK)
+    await exec.wait(executionId)
+
+    const createOpts = (mockCreateContainer.mock.calls[0] as unknown as [any])[0]
+    expect(createOpts.env.KALOS_OPENCODE_CONFIG_CONTENT).toBe(cfg)
   })
 
   test('respects configurable AGENT_MEMORY_MB', async () => {
