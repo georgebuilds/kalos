@@ -59,6 +59,7 @@ export async function queueCiFixIfEligible(opts: {
     baseBranch: task.baseBranch,
     description,
     branch: opts.branch,
+    modelId: task.modelId,
     ciFixAttempts: task.ciFixAttempts + 1,
     parentTaskId: task.parentTaskId ?? task.id,
   })

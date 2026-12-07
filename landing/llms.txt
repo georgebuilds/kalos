@@ -1,0 +1,91 @@
+# kalos
+
+> A self-hosted coding-agent orchestrator. POST a task with a repository and description; kalos clones the repository, runs Claude Code in headless mode (`claude -p ...`) inside an isolated execution context, commits the work, and opens a pull request. Optionally reviews pull requests and retries failing CI automatically.
+
+kalos is built to be self-hosted: bring your own Anthropic API key and GitHub App, run on a Linux VPS or locally, and interact via REST, MCP (Streamable HTTP), or the built-in read-only web dashboard. Two execution modes share the same agent wrapper: a **process** executor (runs the agent as a child Node process on the host with an allowlisted environment) and a **docker** executor (per-task non-root containers with `--cap-drop ALL`, `no-new-privileges`, a configurable memory limit defaulting to 2048 MB, ephemeral `/run/secrets/agent.json` secret injection, and a read-only shared toolchain cache).
+
+Project runtime versions are resolved per-task via [mise](https://mise.jdx.dev), so test commands honor `.tool-versions`, `.nvmrc`, `.node-version`, `go.mod`, `composer.json`, and `package.json#packageManager`.
+
+## Key resources
+
+- [README](https://github.com/georgebuilds/kalos/blob/main/README.md): overview, PaaS process and VPS Docker deployment paths, environment variables, REST API contract
+- [AGENTS.md](https://github.com/georgebuilds/kalos/blob/main/AGENTS.md): architecture map, conventions, stdout protocol, toolchain resolution, and links to the OKF v0.3 knowledge bundle in `docs/knowledge/`
+- [Knowledge Bundle](https://github.com/georgebuilds/kalos/blob/main/docs/knowledge/index.md): OKF v0.3 documentation covering architecture, security, MCP/REST APIs, and operations
+- [CONTRIBUTING.md](https://github.com/georgebuilds/kalos/blob/main/CONTRIBUTING.md): contribution guidelines, code style, and test policy
+- [Source](https://github.com/georgebuilds/kalos): GitHub repository
+- [Releases](https://github.com/georgebuilds/kalos/releases): GHCR images at `ghcr.io/georgebuilds/kalos-orchestrator` and `ghcr.io/georgebuilds/kalos-agent`
+- [Landing page](https://georgebuilds.github.io/kalos/): project overview
+
+## Architecture overview
+
+Three Node 22 TypeScript packages in an npm workspace (executed via `tsx`, with no compile step):
+
+- **`packages/orchestrator`** - Hono HTTP server on `@hono/node-server`, `better-sqlite3` task database (WAL mode, prepared statements, raw SQL), GitHub App auth (hand-rolled RS256 JWT + cached installation tokens), stateless Streamable HTTP MCP server (`@modelcontextprotocol/sdk`), hand-rolled Docker Unix-socket client over `node:http`, queue worker, startup reconciliation, interactive setup wizard, and HMAC-cookie-authenticated read-only dashboard.
+- **`packages/agent`** - single-shot agent wrapper. Reads task metadata from env and credentials from `/run/secrets/agent.json` (unlinking the file immediately) or env fallback, clones the repo, checks out or creates the task branch, primes mise, spawns headless Claude Code (`claude -p ... --output-format stream-json --dangerously-skip-permissions --verbose`), commits leftover changes, pushes the branch, opens the PR with Claude's extracted summary, and prints `PR_URL=...` to stdout.
+- **`packages/shared`** - single source of truth for the Anthropic model registry (`packages/shared/src/models/index.ts`), mapping kalos model IDs (Opus, Sonnet, Haiku, current and previous generation) to Claude Code `--model` slugs.
+
+The orchestrator and agent communicate completion over a **stdout protocol**: the orchestrator scans captured stdout for the last `PR_URL=<url>` line. On `SIGTERM`, the agent forwards termination to its Claude Code process group (escalating to `SIGKILL` after a grace period) and prints `PR_URL=` so cancellation and timeouts exit cleanly without orphaned processes.
+
+## Key source files
+
+### Orchestrator (`packages/orchestrator/src/`)
+
+- `index.ts` - entrypoint; runs setup wizard when needed, enforces `KALOS_API_KEY` (unless `KALOS_ALLOW_OPEN=true`), reconciles in-flight tasks, starts the worker, and serves HTTP
+- `config.ts` - environment-driven configuration (`EXECUTOR`, `AGENT_MEMORY_MB`, `KALOS_TRUST_PROXY`, lazy wizard-mutable credentials)
+- `auth.ts` - timing-safe API key comparison (`safeEqual`) and `X-Api-Key` middleware
+- `rate-limit.ts` - shared bounded sliding-window rate limiter and client IP extraction (socket remote address or `X-Forwarded-For` when `KALOS_TRUST_PROXY=true`)
+- `queue/worker.ts` - polls pending tasks, resolves model precedence (per-task -> per-repo -> global default -> fallback), dispatches to the executor, streams logs, handles cancellation and timeouts
+- `queue/reconcile.ts` - startup reconciliation: re-attaches to running Docker containers or marks orphaned process tasks failed
+- `executors/docker.ts` - `EXECUTOR=docker`: creates non-root containers (`--cap-drop ALL`, `no-new-privileges`, configurable `AGENT_MEMORY_MB`), injects `/run/secrets/agent.json` via Docker archive API (`0600`, `node:node`), mounts `kalos-mise-cache` read-only at `/cache/mise:ro`
+- `executors/child-process.ts` - `EXECUTOR=process`: spawns agent in its own process group with an explicit allowlisted host environment and process-group termination on cleanup
+- `docker/client.ts` - minimal Docker Engine Unix-socket client using `node:http`, including POSIX ustar tar archive builder for secret injection
+- `github/auth.ts`, `github/webhook.ts`, `github/ci-fix.ts`, `github/review.ts` - GitHub App JWT/token auth, HMAC-SHA256 webhook verification, CI failure auto-retry preserving `modelId`, and automated PR review via GitHub REST API diff endpoint + Anthropic Messages API
+- `mcp/router.ts`, `mcp/server.ts` - per-request stateless Streamable HTTP MCP server (`create_task`, `get_task`, `list_tasks`, `cancel_task`, `get_task_logs`) with `Origin` validation, 64 KB body cap, and task creation rate limiting
+- `routes/tasks.ts`, `routes/models.ts`, `routes/settings.ts`, `routes/repos.ts`, `routes/webhooks.ts`, `routes/ui.ts` - REST API, SSE log streaming, GitHub webhooks, and HMAC-cookie-authenticated web dashboard
+- `db/index.ts` - SQLite schema and prepared-statement helpers (`tasks`, `task_logs`, `settings`, `repo_settings`, `pr_reviews`, `webhook_deliveries`)
+
+### Agent (`packages/agent/src/`)
+
+- `index.ts` - entrypoint; loads `/run/secrets/agent.json`, clones repo, creates/checks out branch, runs `installToolchain`, strips secret env vars, invokes Claude Code, commits, pushes, and opens the PR
+- `claude.ts` - spawns headless `claude` with a stripped env (passing only `ANTHROPIC_API_KEY` + safe vars), streams NDJSON logs, extracts final assistant summary, and manages process-group shutdown
+- `runtime.ts` - mise manifest detection and toolchain installation with read-only `/cache/mise` fallback to a per-task ephemeral directory
+- `git.ts` - `node:child_process.spawnSync` git operations using bearer auth headers (including authenticated branch fetch for CI fixes)
+- `pr.ts` - Octokit pull-request creation with existing-PR fallback on 422
+- `Dockerfile` - non-root (`USER node`) `node:22-slim` image with pinned, checksum-verified `mise`, pinned `@anthropic-ai/claude-code`, pre-seeded Node 20/22 and Go 1.26, and locked `npm ci` install
+
+### Shared (`packages/shared/src/`)
+
+- `models/index.ts` - Anthropic model registry (`resolveModelSlug`, `getModel`, `FALLBACK_MODEL_ID`)
+
+## Stack
+
+- **Runtime:** Node 22 everywhere (orchestrator, agent, Dockerfiles); TypeScript runs via `tsx`
+- **HTTP:** Hono on `@hono/node-server`
+- **Database:** `better-sqlite3` (synchronous, WAL mode, `PRAGMA synchronous = NORMAL`, raw SQL)
+- **Agent loop:** Claude Code (`@anthropic-ai/claude-code`) in headless mode (`claude -p ...`), Anthropic-only
+- **GitHub:** `@octokit/rest` + hand-rolled GitHub App JWT (`node:crypto`)
+- **Docker:** hand-rolled Unix-socket client over `node:http`
+- **MCP:** `@modelcontextprotocol/sdk` over stateless Streamable HTTP (`2025-03-26` spec)
+- **Validation:** plain TypeScript validators on REST routes; Zod on MCP tool schemas
+- **Tests:** Vitest (`npm test`)
+
+## Commands
+
+```bash
+npm ci                       # install locked workspace dependencies
+npm run dev:orchestrator     # run orchestrator locally with tsx watch
+npm run typecheck            # typecheck all three workspaces
+npm run format:check         # check Prettier formatting
+npm test                     # run Vitest unit tests across all workspaces
+npm run test:coverage        # run Vitest with v8 coverage
+npm run tree:bootstrap       # hydrate a linked git worktree
+npm run tree:teardown        # clean worktree-local build/test artifacts
+```
+
+## Maintainer
+
+kalos is built and maintained by **George Fernandez** (`georgebuilds`). More projects and profile details are at [https://georgebuilds.com/](https://georgebuilds.com/).
+
+## License
+
+MIT - see [LICENSE](https://github.com/georgebuilds/kalos/blob/main/LICENSE).

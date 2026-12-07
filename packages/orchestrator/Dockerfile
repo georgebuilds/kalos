@@ -8,22 +8,26 @@ RUN apt-get update && \
 
 WORKDIR /app
 
-COPY package.json ./
-COPY tsconfig.base.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/orchestrator/package.json ./packages/orchestrator/
 COPY packages/agent/package.json ./packages/agent/
 COPY packages/shared/package.json ./packages/shared/
 
 # tsx is a root devDep used as our TS runtime; keep devDependencies so the
-# orchestrator can `npx tsx src/index.ts` at boot.
-RUN npm install --no-audit --no-fund
+# orchestrator can run `src/index.ts` at boot from the locked install.
+RUN npm ci --no-audit --no-fund
 
 COPY packages/orchestrator/tsconfig.json ./packages/orchestrator/
 COPY packages/orchestrator/src ./packages/orchestrator/src
 COPY packages/shared/src ./packages/shared/src
 
+RUN mkdir -p /app/packages/orchestrator/data && \
+    chown -R node:node /app/packages/orchestrator/data
+
+USER node
+
 WORKDIR /app/packages/orchestrator
 
 EXPOSE 3000
 
-CMD ["npx", "tsx", "src/index.ts"]
+CMD ["/app/node_modules/.bin/tsx", "src/index.ts"]

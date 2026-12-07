@@ -53,9 +53,10 @@ vi.mock('../queue/worker.js', () => ({
 }))
 
 const { tasksRouter } = await import('./tasks.js')
+const { RATE_LIMIT_MAX, resetTaskCreateRateLimit } = await import('../rate-limit.js')
 
-function request(path: string, init?: RequestInit) {
-  return tasksRouter.request(path, init)
+function request(path: string, init?: RequestInit, env?: unknown) {
+  return tasksRouter.request(path, init, env)
 }
 
 beforeEach(() => {
@@ -64,7 +65,9 @@ beforeEach(() => {
   mockGetLogsForTaskSince.mockClear()
   mockGetRecentTasksFiltered.mockClear()
   mockCancelTask.mockClear()
+  resetTaskCreateRateLimit()
   delete process.env.KALOS_API_KEY
+  delete process.env.KALOS_TRUST_PROXY
 })
 
 describe('POST / — validateCreateTask', () => {
@@ -303,5 +306,105 @@ describe('GET /:id', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.id).toBe('task-1')
+  })
+})
+
+describe('rate limiting client IP derivation', () => {
+  test('isolates clients by socket remoteAddress when KALOS_TRUST_PROXY=false and ignores X-Forwarded-For', async () => {
+    process.env.KALOS_TRUST_PROXY = 'false'
+    const envA = { incoming: { socket: { remoteAddress: '192.168.1.10' } } }
+    const envB = { incoming: { socket: { remoteAddress: '192.168.1.11' } } }
+
+    for (let i = 0; i < RATE_LIMIT_MAX; i++) {
+      const res = await request(
+        '/',
+        {
+          method: 'POST',
+          body: JSON.stringify({ repo: 'owner/repo', description: `task ${i}` }),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': `10.0.0.${i}`,
+          },
+        },
+        envA,
+      )
+      expect(res.status).toBe(201)
+    }
+
+    // Same socket IP with a different spoofed X-Forwarded-For is still limited.
+    const blocked = await request(
+      '/',
+      {
+        method: 'POST',
+        body: JSON.stringify({ repo: 'owner/repo', description: 'overflow' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '203.0.113.99',
+        },
+      },
+      envA,
+    )
+    expect(blocked.status).toBe(429)
+
+    // A different socket IP gets its own independent bucket.
+    const otherClient = await request(
+      '/',
+      {
+        method: 'POST',
+        body: JSON.stringify({ repo: 'owner/repo', description: 'allowed' }),
+        headers: { 'Content-Type': 'application/json' },
+      },
+      envB,
+    )
+    expect(otherClient.status).toBe(201)
+  })
+
+  test('uses X-Forwarded-For first hop when KALOS_TRUST_PROXY=true', async () => {
+    process.env.KALOS_TRUST_PROXY = 'true'
+    const proxyEnv = { incoming: { socket: { remoteAddress: '127.0.0.1' } } }
+
+    for (let i = 0; i < RATE_LIMIT_MAX; i++) {
+      const res = await request(
+        '/',
+        {
+          method: 'POST',
+          body: JSON.stringify({ repo: 'owner/repo', description: `task ${i}` }),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': '198.51.100.5, 10.0.0.1',
+          },
+        },
+        proxyEnv,
+      )
+      expect(res.status).toBe(201)
+    }
+
+    const blocked = await request(
+      '/',
+      {
+        method: 'POST',
+        body: JSON.stringify({ repo: 'owner/repo', description: 'overflow' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.5',
+        },
+      },
+      proxyEnv,
+    )
+    expect(blocked.status).toBe(429)
+
+    const differentForwarded = await request(
+      '/',
+      {
+        method: 'POST',
+        body: JSON.stringify({ repo: 'owner/repo', description: 'other' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.6',
+        },
+      },
+      proxyEnv,
+    )
+    expect(differentForwarded.status).toBe(201)
   })
 })

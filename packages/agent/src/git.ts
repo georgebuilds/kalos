@@ -40,10 +40,16 @@ export function createBranch(
   from: string,
   workDir: string,
   checkoutExisting = false,
+  token?: string,
 ): void {
   if (checkoutExisting) {
-    git(['fetch', 'origin', branch], workDir)
-    git(['checkout', branch], workDir)
+    const fetchArgs = ['fetch', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]
+    if (token) {
+      gitWithAuth(token, fetchArgs, workDir)
+    } else {
+      git(fetchArgs, workDir)
+    }
+    git(['checkout', '-B', branch, `refs/remotes/origin/${branch}`], workDir)
     return
   }
   git(['checkout', '-b', branch, from], workDir)

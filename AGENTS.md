@@ -71,13 +71,13 @@ REST route handlers use plain TypeScript validation functions that throw on bad 
 The agent process ([`packages/agent/src/index.ts`](packages/agent/src/index.ts)) is a thin wrapper around Claude Code:
 
 1. Load required env (`TASK_ID`, `TASK_DESCRIPTION`, `REPO`, `BASE_BRANCH`, `NEW_BRANCH`, `KALOS_MODEL_ID`)
-2. Load secrets (from `/run/secrets/agent.json` if present, else env)
+2. Load secrets from `/run/secrets/agent.json` (injected by `DockerExecutor` with `0600` `node:node` ownership and unlinked immediately after reading) or fall back to env vars in `EXECUTOR=process` / local dev
 3. Resolve the kalos model id → claude slug via the shared registry
-4. Clone repo, create branch, prime mise (`installToolchain`)
+4. Clone repo, create or fetch/check out branch (using bearer auth headers), prime mise (`installToolchain`)
 5. Snapshot HEAD SHA
-6. Spawn `claude -p "<task description>" --model <slug> --output-format stream-json --dangerously-skip-permissions --verbose` with cwd = workspace and a stripped env (only `ANTHROPIC_API_KEY`, `PATH`, `HOME`, etc.)
-7. Stream Claude's stream-json events to the orchestrator log via stdout
-8. After Claude exits cleanly: commit any leftover uncommitted changes, compare HEAD to the snapshot, push if there are commits, open the PR
+6. Strip `GITHUB_TOKEN` and `ANTHROPIC_API_KEY` from `process.env` and spawn `claude -p "<task description>" --model <slug> --output-format stream-json --dangerously-skip-permissions --verbose` in its own process group with cwd = workspace and a stripped env (scoping `ANTHROPIC_API_KEY` + safe `PATH`/`HOME` vars only; `GITHUB_TOKEN` is never exposed to Claude)
+7. Stream Claude's stream-json events to the orchestrator log via stdout and extract the final assistant summary
+8. After Claude exits cleanly: commit any leftover uncommitted changes, compare HEAD to the snapshot, push if there are commits, open the PR with the extracted summary (falling back cleanly if unavailable)
 9. Print `PR_URL=<url>` (or `PR_URL=` for empty) so the orchestrator can capture it
 
 The wrapper does **not** define any tools — Claude Code provides its own (Bash, Read, Edit, etc.). The wrapper just frames the run.
@@ -136,8 +136,8 @@ Kalos exposes its task management as an MCP server via Streamable HTTP (spec `20
 | `GET` | `/mcp` | Open an SSE stream to receive server-initiated messages |
 | `DELETE` | `/mcp` | Tear down a session (returns 200; stateless server ignores session ID) |
 
-**Transport**: Stateless Streamable HTTP — each request creates a fresh transport; no `Mcp-Session-Id` required.
-**Auth**: Same `X-Api-Key` header as the REST API. The orchestrator refuses to start without `KALOS_API_KEY` (wizard auto-generates one); the only way to run open is `KALOS_ALLOW_OPEN=true`, intended for localhost dev only.
+**Transport**: Stateless Streamable HTTP — each request instantiates a fresh `McpServer` and transport; no `Mcp-Session-Id` required. Server version is read from `packages/orchestrator/package.json`.
+**Auth & hardening**: Same `X-Api-Key` header as the REST API (orchestrator refuses to start without `KALOS_API_KEY` unless `KALOS_ALLOW_OPEN=true`), browser `Origin` validation (allowing non-browser MCP clients with no `Origin` header and same-origin requests; rejecting cross-origin browser requests with `403`), a 64 KB request body cap (`413`), and shared per-IP rate limiting on `create_task`.
 
 ### Tools
 
@@ -169,25 +169,28 @@ Pass `status: ["pending", "running"]` to `list_tasks` to get "active jobs".
 
 | Variable | Used by | Purpose |
 |---|---|---|
+| `EXECUTOR` | orchestrator | `process` (default local child process) or `docker` (ephemeral non-root container; set explicitly in Docker Compose and `deploy/setup.sh`) |
 | `DATABASE_URL` | orchestrator | SQLite file path (default: `kalos.db`) |
 | `PORT` | orchestrator | HTTP port (default: `3000`) |
 | `DOCKER_SOCKET` | orchestrator | Docker socket path |
+| `KALOS_TRUST_PROXY` | orchestrator | Trust `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` behind a reverse proxy (default: `false`; when `false`, rate limiting uses the socket remote address) |
 | `GITHUB_APP_ID` | orchestrator | GitHub App ID |
 | `GITHUB_APP_PRIVATE_KEY` | orchestrator | GitHub App private key (PEM string) |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | orchestrator | Path to PEM file (alternative to above) |
 | `GITHUB_INSTALLATION_ID` | orchestrator | GitHub App installation ID |
 | `GITHUB_WEBHOOK_SECRET` | orchestrator | Webhook HMAC secret |
-| `KALOS_API_KEY` | orchestrator | Bearer token for the Kalos REST API + MCP server. Required — orchestrator refuses to start without it (wizard auto-generates one for new installs) |
+| `KALOS_API_KEY` | orchestrator | Bearer token for the Kalos REST API + MCP server (and HMAC key for dashboard session cookies). Required — orchestrator refuses to start without it (wizard auto-generates one for new installs) |
 | `KALOS_ALLOW_OPEN` | orchestrator | Opt back into open auth when `KALOS_API_KEY` is unset. Localhost dev only |
 | `KALOS_WORKSPACE_ROOT` | orchestrator | Per-task clone scratch dir (`EXECUTOR=process` only, default `~/.local/share/kalos/workspaces`) |
 | `KALOS_TOOLCHAIN_DIR` | orchestrator | Shared mise data dir (`EXECUTOR=process` only, default `~/.local/share/kalos/mise`) |
-| `KALOS_TOOLCHAIN_VOLUME` | orchestrator | Named Docker volume backing the in-container mise cache (`EXECUTOR=docker` only, default `kalos-mise-cache`) |
+| `KALOS_TOOLCHAIN_VOLUME` | orchestrator | Named Docker volume mounted read-only at `/cache/mise:ro` (`EXECUTOR=docker` only, default `kalos-mise-cache`) |
 | `AGENT_IMAGE` | orchestrator | Docker image to run for each task |
+| `AGENT_MEMORY_MB` | orchestrator | Memory limit in MB for Docker agent containers (`EXECUTOR=docker` only, default: `2048`) |
 | `WORKER_POLL_INTERVAL_MS` | orchestrator | How often the worker polls for pending tasks |
 | `MAX_CONCURRENT_TASKS` | orchestrator | Maximum tasks running simultaneously |
 | `TASK_TIMEOUT_MS` | orchestrator | Per-task timeout before the container is killed |
-| `ANTHROPIC_API_KEY` | orchestrator + agent | Anthropic API key. Orchestrator uses it for PR review; passed to the agent for Claude Code. |
-| `GITHUB_TOKEN` | agent | GitHub installation token (orchestrator generates per-task) |
+| `ANTHROPIC_API_KEY` | orchestrator + agent | Anthropic API key. Orchestrator uses it for PR review; injected via `/run/secrets/agent.json` in Docker mode or allowlisted env in process mode. |
+| `GITHUB_TOKEN` | agent | GitHub installation token (orchestrator generates per-task; injected via `/run/secrets/agent.json` in Docker mode) |
 | `REPO` | agent | Repository in `owner/name` format |
 | `BASE_BRANCH` | agent | Branch to fork from |
 | `NEW_BRANCH` | agent | Branch the agent commits to |
@@ -211,9 +214,9 @@ Before Claude Code starts, `installToolchain` (in `packages/agent/src/runtime.ts
 | Executor | Cache mechanism | Set by |
 |---|---|---|
 | `process` | host directory at `KALOS_TOOLCHAIN_DIR` (default `~/.local/share/kalos/mise`) | `MISE_DATA_DIR` env var on `spawn` |
-| `docker` | named Docker volume `KALOS_TOOLCHAIN_VOLUME` (default `kalos-mise-cache`) bound to `/cache/mise` | `MISE_DATA_DIR=/cache/mise` env var, set in the container |
+| `docker` | named Docker volume `KALOS_TOOLCHAIN_VOLUME` (default `kalos-mise-cache`) bound read-only to `/cache/mise:ro` | `MISE_DATA_DIR=/cache/mise` env var, set in the container |
 
-The agent image (`packages/agent/Dockerfile`, based on `node:22-slim`) ships with mise installed system-wide and pre-seeds node 20/22 and go 1.23 into `/cache/mise`. Claude Code is also installed globally via `npm install -g @anthropic-ai/claude-code`. On the first task ever, Docker's volume init copies the mise seeds into the named volume. Subsequent tasks reuse the volume directly. PHP is intentionally not pre-seeded; first task per PHP version takes a few minutes to compile, then cached. Build deps (`build-essential`, `libssl-dev`, `libonig-dev`, etc.) are in the image so any mise-supported language compiles cleanly.
+The agent image (`packages/agent/Dockerfile`, based on `node:22-slim`, running as non-root `USER node`) ships with pinned, checksum-verified `mise` installed system-wide and pre-seeds node 20/22 and go 1.26 into `/cache/mise`. A pinned `@anthropic-ai/claude-code` version is installed globally. On the first task ever, Docker's volume init copies the mise seeds into the named volume. Subsequent tasks mount the volume read-only (`/cache/mise:ro`) to prevent cross-task shim poisoning; if a project requests an unseeded runtime (e.g. PHP), `installToolchain` installs it into a per-task ephemeral directory under `/tmp` and prepends its shims to `PATH`. Build deps (`build-essential`, `libssl-dev`, `libonig-dev`, etc.) are in the image so any mise-supported language compiles cleanly.
 
 Mise is optional in the process executor. If `mise` is not on PATH, `installToolchain` and `commandArgs` degrade gracefully and the agent runs against whatever interpreters the host already has. Tests rely on this fallback (`_setMiseAvailability(false)` in `runtime.test.ts`).
 
@@ -245,3 +248,14 @@ Spin up or clean a linked git worktree from the repository root:
 
 - `npm run tree:bootstrap` — hydrates `node_modules` (cloning from the primary checkout when `package-lock.json` matches and workspace links + `better-sqlite3` verify cleanly, otherwise running `npm ci --prefer-offline --no-audit --no-fund` against the shared npm cache). Safe to re-run; skips reinstall when already hydrated for the current lockfile and Node ABI.
 - `npm run tree:teardown` — removes worktree-local `node_modules/`, `coverage/`, `dist/`, `*.tsbuildinfo`, and SQLite `*.db*` files while preserving shared npm caches and `.env` / `kalos.pem`.
+
+## Knowledge Bundle Map
+
+Repository documentation lives in the OKF v0.3 knowledge bundle at [docs/knowledge/index.md](docs/knowledge/index.md). Update the relevant concept files in the same pull request whenever architecture, security, API, or operational details change, and validate with `knp --root docs/knowledge validate --strict --check-links-from AGENTS.md`.
+
+- [Bundle Index](docs/knowledge/index.md)
+- [Activity Log](docs/knowledge/log.md)
+- [Architecture](docs/knowledge/architecture.md)
+- [Security](docs/knowledge/security.md)
+- [MCP and API](docs/knowledge/mcp-and-api.md)
+- [Operations](docs/knowledge/operations.md)

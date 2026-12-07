@@ -50,3 +50,19 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/lcov.info
+
+  knowledge:
+    name: Knowledge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - name: Install knp
+        run: go install github.com/georgebuilds/knopher/cmd/knp@v0.2.0
+      - name: Validate docs/knowledge and AGENTS.md links
+        run: |
+          "$(go env GOPATH)/bin/knp" --root docs/knowledge validate --strict --check-links-from AGENTS.md
