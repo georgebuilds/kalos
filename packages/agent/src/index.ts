@@ -1,14 +1,15 @@
-import { existsSync, readFileSync, unlinkSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { FALLBACK_MODEL_ID, getProviderEnvVar, parseOpenCodeModelId } from '@kalos/shared/models'
 import { cloneRepo, createBranch, commitAll, pushBranch, hasChanges } from './git.js'
-import { resolveAgentSummary, runClaudeCode, stopActiveClaudeProcess } from './claude.js'
+import { resolveAgentSummary, runOpenCode, stopActiveOpenCodeProcess } from './opencode.js'
 import { openPullRequest } from './pr.js'
 import { installToolchain } from './runtime.js'
-import { resolveModelSlug, FALLBACK_MODEL_ID } from '@kalos/shared/models'
-
-// Secrets may be injected via a file (preferred — keeps them out of /proc/PID/environ)
-// or via environment variables (fallback for local dev).
-const SECRETS_FILE = '/run/secrets/agent.json'
+import {
+  loadAgentSecrets,
+  selectProviderEnvForModel,
+  stripSecretsFromProcessEnv,
+} from './secrets.js'
 
 const REQUIRED_ENV = ['TASK_ID', 'TASK_DESCRIPTION', 'REPO', 'BASE_BRANCH', 'NEW_BRANCH'] as const
 
@@ -27,39 +28,31 @@ function loadEnv(): Env {
   return env as Env
 }
 
-function loadSecrets(): { githubToken: string; anthropicApiKey: string } {
-  if (existsSync(SECRETS_FILE)) {
-    const raw = readFileSync(SECRETS_FILE, 'utf-8')
-    unlinkSync(SECRETS_FILE) // Delete immediately so child processes cannot read it
-    const s = JSON.parse(raw) as Record<string, string>
-    return {
-      githubToken: s.GITHUB_TOKEN ?? '',
-      anthropicApiKey: s.ANTHROPIC_API_KEY ?? '',
-    }
+function loadExtraConfigContent(): string | undefined {
+  const inline = process.env.KALOS_OPENCODE_CONFIG_CONTENT?.trim()
+  if (inline && inline.length > 0) return inline
+  const filePath = process.env.KALOS_OPENCODE_CONFIG_FILE?.trim()
+  if (filePath && filePath.length > 0 && existsSync(filePath)) {
+    const content = readFileSync(filePath, 'utf-8').trim()
+    if (content.length > 0) return content
   }
-  // Fallback for local dev: read from env.
-  return {
-    githubToken: process.env.GITHUB_TOKEN ?? '',
-    anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',
-  }
+  return undefined
 }
 
 // Docker executor mounts /workspace; the process executor sets AGENT_WORKSPACE
 // to a per-task host directory.
 const WORKSPACE = process.env.AGENT_WORKSPACE ?? '/workspace'
 
-const SECRET_ENV_VARS = ['ANTHROPIC_API_KEY', 'GITHUB_TOKEN']
-
 // Emit a PR_URL= sentinel on SIGTERM so the orchestrator records a meaningful
 // failure reason ("timeout" / "cancelled") rather than leaving the field blank.
-// Forward SIGTERM (escalating to SIGKILL) to any running Claude Code subprocess
-// before exiting so cancelling or timing out never orphans `claude`.
+// Forward SIGTERM (escalating to SIGKILL) to any running OpenCode subprocess
+// group and remove its isolated XDG temp directory before exiting.
 let shuttingDown = false
 process.on('SIGTERM', () => {
   if (shuttingDown) return
   shuttingDown = true
-  console.log('[agent] received SIGTERM — shutting down')
-  void stopActiveClaudeProcess().finally(() => {
+  console.log('[agent] received SIGTERM, shutting down')
+  void stopActiveOpenCodeProcess().finally(() => {
     console.log('PR_URL=')
     process.exit(0)
   })
@@ -76,34 +69,44 @@ function currentHeadSha(workDir: string): string {
 
 async function main(): Promise<void> {
   const env = loadEnv()
-  const secrets = loadSecrets()
+  const secrets = loadAgentSecrets()
 
   if (!secrets.githubToken) {
     console.error('[agent] Missing GITHUB_TOKEN')
     process.exit(1)
   }
-  if (!secrets.anthropicApiKey) {
-    console.error('[agent] Missing ANTHROPIC_API_KEY')
+
+  // Normalize and validate the requested model ID (`provider/model[#variant]`).
+  // Legacy bare IDs (e.g. `sonnet-4.6`) normalize automatically via @kalos/shared.
+  const rawModelId = process.env.KALOS_MODEL_ID ?? FALLBACK_MODEL_ID
+  const parsedModel = parseOpenCodeModelId(rawModelId)
+  if (!parsedModel) {
+    console.error(`[agent] Invalid model id: ${rawModelId}`)
     process.exit(1)
   }
+  const modelId = parsedModel.id
 
-  // Resolve the requested model id against the registry. Default falls back to
-  // the registry fallback if the orchestrator didn't pass one (older client).
-  const modelId = process.env.KALOS_MODEL_ID ?? FALLBACK_MODEL_ID
-  let modelSlug: string
-  try {
-    modelSlug = resolveModelSlug(modelId)
-  } catch (err) {
-    console.error(`[agent] ${(err as Error).message}`)
+  const providerEnv = selectProviderEnvForModel(secrets, parsedModel.provider)
+  const expectedProviderEnvVar = getProviderEnvVar(parsedModel.provider)
+  if (
+    expectedProviderEnvVar &&
+    !providerEnv[expectedProviderEnvVar] &&
+    !secrets.opencodeAuthExport
+  ) {
+    console.error(
+      `[agent] Missing credentials for provider "${parsedModel.provider}": set ${expectedProviderEnvVar} or provide OPENCODE_AUTH_EXPORT`,
+    )
     process.exit(1)
   }
 
   console.log(`[agent] Task: ${env.TASK_ID}`)
   console.log(`[agent] Repo: ${env.REPO}`)
-  console.log(`[agent] Model: ${modelId} (${modelSlug})`)
+  console.log(`[agent] Model: ${modelId}`)
 
   const CHECKOUT_EXISTING = process.env.CHECKOUT_EXISTING_BRANCH === '1'
   const FORCE_PUSH = process.env.FORCE_PUSH === '1'
+  const extraConfigContent = loadExtraConfigContent()
+  const initialMiseDataDir = process.env.MISE_DATA_DIR
 
   // Ensure the workspace directory exists (process executor passes a fresh
   // per-task path; in docker /workspace is created by the Dockerfile).
@@ -112,46 +115,57 @@ async function main(): Promise<void> {
   cloneRepo(env.REPO, secrets.githubToken, WORKSPACE, env.BASE_BRANCH)
   createBranch(env.NEW_BRANCH, env.BASE_BRANCH, WORKSPACE, CHECKOUT_EXISTING, secrets.githubToken)
 
-  // Resolve the project's pinned runtime versions via mise before we hand off
-  // to Claude Code, so commands Claude runs (npm test, go test, etc.) see the
-  // right node/go/php/etc.
+  // Resolve the project's pinned runtime versions via mise before handing off
+  // to OpenCode so shell commands (npm test, go test, etc.) see the right
+  // node/go/php/etc. versions.
   installToolchain(WORKSPACE)
 
+  const miseDataDirs = Array.from(
+    new Set([initialMiseDataDir, process.env.MISE_DATA_DIR].filter((d): d is string => Boolean(d))),
+  )
+
   // Snapshot HEAD before the run so we can detect whether anything was
-  // committed (either by us at the end, or by Claude itself mid-run).
+  // committed (either by us at the end, or by OpenCode itself mid-run).
   const baseHead = currentHeadSha(WORKSPACE)
 
-  // Strip orchestrator-side secrets from process.env before invoking claude.
-  // claude.ts also re-filters via safeEnv(), but stripping here means even a
-  // bug in that filter doesn't leak GITHUB_TOKEN into the Claude subprocess.
-  const apiKeyForClaude = secrets.anthropicApiKey
-  for (const name of SECRET_ENV_VARS) delete process.env[name]
+  // Strip orchestrator-side secrets from process.env before invoking OpenCode.
+  // opencode.ts also re-filters via an explicit allowlist, but stripping here
+  // guarantees GITHUB_TOKEN and provider keys cannot leak through process.env.
+  stripSecretsFromProcessEnv(process.env, [
+    ...Object.keys(secrets.providerEnv),
+    'KALOS_OPENCODE_CONFIG_CONTENT',
+    'KALOS_OPENCODE_CONFIG_FILE',
+  ])
 
-  const result = await runClaudeCode({
+  const result = await runOpenCode({
     workspace: WORKSPACE,
     prompt: env.TASK_DESCRIPTION,
-    modelSlug,
-    apiKey: apiKeyForClaude,
+    modelId,
+    providerEnv,
+    authExport: secrets.opencodeAuthExport,
+    miseDataDirs,
+    extraConfigContent,
   })
 
   if (result.exitCode !== 0) {
-    console.error(
-      `[agent] Claude Code exited with code ${result.exitCode} (signal=${result.signal})`,
-    )
+    console.error(`[agent] OpenCode exited with code ${result.exitCode} (signal=${result.signal})`)
+    if (result.errorMessage) {
+      console.error(`[agent] OpenCode error: ${result.errorMessage}`)
+    }
     console.log('PR_URL=')
     process.exit(result.exitCode ?? 1)
   }
 
-  // Commit anything Claude left uncommitted in the working tree.
+  // Commit anything OpenCode left uncommitted in the working tree.
   if (hasChanges(WORKSPACE)) {
     const summary = env.TASK_DESCRIPTION.slice(0, 60)
     commitAll(`kalos: ${summary}`, WORKSPACE)
   }
 
-  // If neither Claude nor we committed anything, there's no PR to open.
+  // If neither OpenCode nor we committed anything, there is no PR to open.
   const finalHead = currentHeadSha(WORKSPACE)
   if (finalHead === baseHead) {
-    console.log('[agent] No commits produced — exiting without PR')
+    console.log('[agent] No commits produced, exiting without PR')
     console.log('PR_URL=')
     return
   }
