@@ -55,6 +55,7 @@ const BASE_TASK = {
   description: 'Fix the bug',
   status: 'completed' as const,
   branch: 'kalos/task-TASK01',
+  modelId: 'opus-4.7' as string | null,
   prUrl: null,
   containerId: null,
   createdAt: Date.now(),
@@ -173,6 +174,17 @@ describe('queueCiFixIfEligible', () => {
     })
     const inserted = mockInsertTask.mock.calls[0]![0]
     expect(inserted.branch).toBe('kalos/task-TASK01')
+  })
+
+  test('new task preserves original modelId', async () => {
+    mockGetTaskByBranch.mockReturnValue({ ...BASE_TASK, modelId: 'opus-4.7' })
+    await queueCiFixIfEligible({
+      branch: BASE_TASK.branch!,
+      checkRun: BASE_CHECK_RUN,
+      repo: 'owner/repo',
+    })
+    const inserted = mockInsertTask.mock.calls[0]![0]
+    expect(inserted.modelId).toBe('opus-4.7')
   })
 
   test('new task description contains CI failure context', async () => {

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, unlinkSync, mkdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { cloneRepo, createBranch, commitAll, pushBranch, hasChanges } from './git.js'
-import { runClaudeCode } from './claude.js'
+import { resolveAgentSummary, runClaudeCode, stopActiveClaudeProcess } from './claude.js'
 import { openPullRequest } from './pr.js'
 import { installToolchain } from './runtime.js'
 import { resolveModelSlug, FALLBACK_MODEL_ID } from '@kalos/shared/models'
@@ -52,10 +52,17 @@ const SECRET_ENV_VARS = ['ANTHROPIC_API_KEY', 'GITHUB_TOKEN']
 
 // Emit a PR_URL= sentinel on SIGTERM so the orchestrator records a meaningful
 // failure reason ("timeout" / "cancelled") rather than leaving the field blank.
+// Forward SIGTERM (escalating to SIGKILL) to any running Claude Code subprocess
+// before exiting so cancelling or timing out never orphans `claude`.
+let shuttingDown = false
 process.on('SIGTERM', () => {
+  if (shuttingDown) return
+  shuttingDown = true
   console.log('[agent] received SIGTERM — shutting down')
-  console.log('PR_URL=')
-  process.exit(0)
+  void stopActiveClaudeProcess().finally(() => {
+    console.log('PR_URL=')
+    process.exit(0)
+  })
 })
 
 function currentHeadSha(workDir: string): string {
@@ -103,7 +110,7 @@ async function main(): Promise<void> {
   mkdirSync(WORKSPACE, { recursive: true })
 
   cloneRepo(env.REPO, secrets.githubToken, WORKSPACE, env.BASE_BRANCH)
-  createBranch(env.NEW_BRANCH, env.BASE_BRANCH, WORKSPACE, CHECKOUT_EXISTING)
+  createBranch(env.NEW_BRANCH, env.BASE_BRANCH, WORKSPACE, CHECKOUT_EXISTING, secrets.githubToken)
 
   // Resolve the project's pinned runtime versions via mise before we hand off
   // to Claude Code, so commands Claude runs (npm test, go test, etc.) see the
@@ -157,7 +164,7 @@ async function main(): Promise<void> {
     branch: env.NEW_BRANCH,
     baseBranch: env.BASE_BRANCH,
     taskDescription: env.TASK_DESCRIPTION,
-    agentSummary: `Task completed via Claude Code (${modelId}).`,
+    agentSummary: resolveAgentSummary(result.summary, modelId),
   })
 
   console.log(`[agent] PR: ${prUrl}`)

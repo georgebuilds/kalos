@@ -33,8 +33,14 @@ type ReviewInput = {
   headBranch: string
 }
 
-async function fetchDiff(diffUrl: string, token: string): Promise<string | null> {
-  const res = await fetch(diffUrl, {
+async function fetchDiff(
+  owner: string,
+  repoName: string,
+  pullNumber: number,
+  token: string,
+): Promise<string | null> {
+  const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/pulls/${pullNumber}`
+  const res = await fetch(apiUrl, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github.v3.diff',
@@ -169,7 +175,7 @@ export async function reviewPullRequest(payload: PullRequestPayload): Promise<vo
   const ghConfig = getGithubConfig()
   const token = await getCachedInstallationToken(ghConfig)
 
-  const diff = await fetchDiff(pr.diff_url, token)
+  const diff = await fetchDiff(owner, repoName, payload.number, token)
   if (!diff) return
 
   const review = await generateReview({
