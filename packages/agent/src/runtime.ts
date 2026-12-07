@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 
 export type ToolSpec = { tool: string; version: string }
 
@@ -17,6 +18,27 @@ export function hasMise(): boolean {
 // Test seam — lets unit tests force a known answer without invoking mise.
 export function _setMiseAvailability(available: boolean | null): void {
   _miseCheck = available
+}
+
+export function isDirWritable(dir: string): boolean {
+  try {
+    accessSync(dir, constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function areSpecsInstalled(specs: ToolSpec[], workspace: string, env: NodeJS.ProcessEnv): boolean {
+  for (const spec of specs) {
+    const r = spawnSync('mise', ['where', `${spec.tool}@${spec.version}`], {
+      cwd: workspace,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    if (r.error || r.status !== 0) return false
+  }
+  return true
 }
 
 /**
@@ -97,6 +119,13 @@ function parseToolVersions(text: string): ToolSpec[] {
  * Install whatever versions the workspace's manifests ask for. Idempotent —
  * subsequent runs against a warm `MISE_DATA_DIR` are near-instant. No-op if
  * mise is unavailable or no manifests were detected.
+ *
+ * When `MISE_DATA_DIR` is mounted read-only (Docker mode):
+ * - If all requested specs are already satisfied in the read-only cache, reuse
+ *   them directly without writing.
+ * - Otherwise, redirect `MISE_DATA_DIR` to a per-task ephemeral directory under
+ *   `tmpdir()` and prepend its `shims/` to `PATH` while keeping the read-only
+ *   cache shims on `PATH` behind it.
  */
 export function installToolchain(workspace: string): void {
   if (!hasMise()) {
@@ -108,9 +137,30 @@ export function installToolchain(workspace: string): void {
     console.log('[runtime] no toolchain manifests detected — using host defaults')
     return
   }
+
+  const configuredDataDir = process.env.MISE_DATA_DIR
+  if (configuredDataDir && existsSync(configuredDataDir) && !isDirWritable(configuredDataDir)) {
+    if (areSpecsInstalled(specs, workspace, process.env)) {
+      console.log(
+        `[runtime] read-only mise cache satisfies ${specs.map((s) => `${s.tool}@${s.version}`).join(' ')}`,
+      )
+      return
+    }
+    const localMiseDir = mkdtempSync(join(tmpdir(), 'kalos-mise-'))
+    const localShims = join(localMiseDir, 'shims')
+    process.env.MISE_DATA_DIR = localMiseDir
+    process.env.PATH = process.env.PATH
+      ? `${localShims}${delimiter}${process.env.PATH}`
+      : localShims
+    console.log(
+      `[runtime] ${configuredDataDir} is read-only — installing unseeded runtimes into ${localMiseDir}`,
+    )
+  }
+
   console.log(`[runtime] mise install — ${specs.map((s) => `${s.tool}@${s.version}`).join(' ')}`)
   const result = spawnSync('mise', ['install'], {
     cwd: workspace,
+    env: process.env,
     stdio: ['ignore', 'inherit', 'inherit'],
   })
   if (result.status !== 0) {

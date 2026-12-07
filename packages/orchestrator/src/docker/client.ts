@@ -4,7 +4,7 @@ import { config } from '../config.js'
 export type ContainerCreateOptions = {
   image: string
   env: Record<string, string>
-  // host-path:container-path[:options] bind mounts (e.g. for injecting a secrets file)
+  // host-path:container-path[:options] bind mounts
   binds?: string[]
   memoryBytes?: number
   capDrop?: string[]
@@ -12,6 +12,7 @@ export type ContainerCreateOptions = {
 
 export type DockerClient = {
   createContainer(opts: ContainerCreateOptions): Promise<{ id: string }>
+  putContainerArchive(id: string, targetDir: string, tarArchive: Buffer): Promise<void>
   startContainer(id: string): Promise<void>
   stopContainer(id: string): Promise<void>
   removeContainer(id: string): Promise<void>
@@ -34,13 +35,20 @@ function dockerFetch(opts: {
   method: string
   path: string
   body?: unknown
+  rawBody?: Buffer
+  contentType?: string
   socketPath: string
 }): Promise<HttpResult> {
-  const bodyStr = opts.body !== undefined ? JSON.stringify(opts.body) : null
+  const payload =
+    opts.rawBody !== undefined
+      ? opts.rawBody
+      : opts.body !== undefined
+        ? Buffer.from(JSON.stringify(opts.body), 'utf8')
+        : null
   const headers: Record<string, string> = {}
-  if (bodyStr !== null) {
-    headers['Content-Type'] = 'application/json'
-    headers['Content-Length'] = Buffer.byteLength(bodyStr).toString()
+  if (payload !== null) {
+    headers['Content-Type'] = opts.contentType ?? 'application/json'
+    headers['Content-Length'] = payload.length.toString()
   }
 
   return new Promise<HttpResult>((resolve, reject) => {
@@ -65,7 +73,7 @@ function dockerFetch(opts: {
     req.on('timeout', () => {
       req.destroy(new Error(`Docker request timed out after ${config.dockerFetchTimeoutMs}ms`))
     })
-    if (bodyStr !== null) req.write(bodyStr)
+    if (payload !== null) req.write(payload)
     req.end()
   })
 }
@@ -74,6 +82,8 @@ async function rawRequest(opts: {
   method: string
   path: string
   body?: unknown
+  rawBody?: Buffer
+  contentType?: string
   socketPath: string
 }): Promise<{ status: number; buf: Buffer }> {
   const res = await dockerFetch(opts)
@@ -84,6 +94,8 @@ async function dockerRequest(opts: {
   method: string
   path: string
   body?: unknown
+  rawBody?: Buffer
+  contentType?: string
   socketPath: string
 }): Promise<{ status: number; body: unknown; rawBody: string }> {
   const res = await dockerFetch(opts)
@@ -98,6 +110,61 @@ async function dockerRequest(opts: {
     }
   }
   return { status: res.status, body, rawBody }
+}
+
+/**
+ * Build an in-memory POSIX ustar tar archive containing a single regular file.
+ * Used to inject `/run/secrets/agent.json` directly into a stopped container
+ * over the Docker Unix socket so secrets never touch container Env or host disk.
+ */
+export function createSingleFileTar(
+  filename: string,
+  content: Buffer,
+  opts: {
+    mode?: number
+    uid?: number
+    gid?: number
+    uname?: string
+    gname?: string
+    mtime?: number
+  } = {},
+): Buffer {
+  const nameBuf = Buffer.from(filename, 'utf8')
+  if (nameBuf.length === 0 || nameBuf.length > 100) {
+    throw new Error(`Invalid tar entry filename length: ${filename}`)
+  }
+
+  const mode = opts.mode ?? 0o600
+  const uid = opts.uid ?? 1000
+  const gid = opts.gid ?? 1000
+  const uname = opts.uname ?? 'node'
+  const gname = opts.gname ?? 'node'
+  const mtime = opts.mtime ?? Math.floor(Date.now() / 1000)
+
+  const header = Buffer.alloc(512, 0)
+  nameBuf.copy(header, 0)
+  header.write(`${mode.toString(8).padStart(7, '0')}\0`, 100, 8, 'ascii')
+  header.write(`${uid.toString(8).padStart(7, '0')}\0`, 108, 8, 'ascii')
+  header.write(`${gid.toString(8).padStart(7, '0')}\0`, 116, 8, 'ascii')
+  header.write(`${content.length.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii')
+  header.write(`${mtime.toString(8).padStart(11, '0')}\0`, 136, 12, 'ascii')
+  // Checksum field is filled with spaces while computing the checksum.
+  header.fill(0x20, 148, 156)
+  header.write('0', 156, 1, 'ascii') // regular file
+  header.write('ustar\0', 257, 6, 'ascii')
+  header.write('00', 263, 2, 'ascii')
+  header.write(uname.slice(0, 31), 265, 32, 'ascii')
+  header.write(gname.slice(0, 31), 297, 32, 'ascii')
+
+  let checksum = 0
+  for (let i = 0; i < 512; i++) checksum += header[i]!
+  header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
+
+  const remainder = content.length % 512
+  const padding = remainder === 0 ? Buffer.alloc(0) : Buffer.alloc(512 - remainder, 0)
+  const trailer = Buffer.alloc(1024, 0)
+
+  return Buffer.concat([header, content, padding, trailer])
 }
 
 export function parseDockerLogs(buffer: Buffer): string {
@@ -116,8 +183,19 @@ export function parseDockerLogs(buffer: Buffer): string {
 export function createDockerClient(socketPath?: string): DockerClient {
   const sock = socketPath ?? config.dockerSocket
 
-  async function req(method: string, path: string, body?: unknown) {
-    const result = await dockerRequest({ method, path, body, socketPath: sock })
+  async function req(
+    method: string,
+    path: string,
+    opts?: { body?: unknown; rawBody?: Buffer; contentType?: string },
+  ) {
+    const result = await dockerRequest({
+      method,
+      path,
+      ...(opts?.body !== undefined ? { body: opts.body } : {}),
+      ...(opts?.rawBody !== undefined ? { rawBody: opts.rawBody } : {}),
+      ...(opts?.contentType !== undefined ? { contentType: opts.contentType } : {}),
+      socketPath: sock,
+    })
     if (result.status < 200 || result.status >= 300) {
       throw new DockerError(result.status, `Docker API error ${result.status}: ${result.rawBody}`)
     }
@@ -127,21 +205,30 @@ export function createDockerClient(socketPath?: string): DockerClient {
   return {
     async createContainer(opts) {
       const result = await req('POST', '/containers/create', {
-        Image: opts.image,
-        Env: Object.entries(opts.env).map(([k, v]) => `${k}=${v}`),
-        HostConfig: {
-          Memory: opts.memoryBytes,
-          CapDrop: opts.capDrop,
-          Binds: opts.binds,
-          // bridge gives full internet access (needed for git clone + LLM calls);
-          // known risk: prompt injection could exfiltrate data or call arbitrary APIs
-          NetworkMode: 'bridge',
-          SecurityOpt: ['no-new-privileges'],
-          PidsLimit: 256,
-          AutoRemove: false,
+        body: {
+          Image: opts.image,
+          Env: Object.entries(opts.env).map(([k, v]) => `${k}=${v}`),
+          HostConfig: {
+            Memory: opts.memoryBytes,
+            CapDrop: opts.capDrop,
+            Binds: opts.binds,
+            // bridge gives full internet access (needed for git clone + LLM calls);
+            // known risk: prompt injection could exfiltrate data or call arbitrary APIs
+            NetworkMode: 'bridge',
+            SecurityOpt: ['no-new-privileges'],
+            PidsLimit: 256,
+            AutoRemove: false,
+          },
         },
       })
       return { id: (result.body as { Id: string }).Id }
+    },
+
+    async putContainerArchive(id, targetDir, tarArchive) {
+      await req('PUT', `/containers/${id}/archive?path=${encodeURIComponent(targetDir)}`, {
+        rawBody: tarArchive,
+        contentType: 'application/x-tar',
+      })
     },
 
     async startContainer(id) {

@@ -13,9 +13,11 @@ services:
       - ./kalos.pem:/app/kalos.pem:ro
     env_file: .env
     environment:
+      - EXECUTOR=docker
       - DATABASE_URL=/app/packages/orchestrator/data/kalos.db
       - DOCKER_SOCKET=/var/run/docker.sock
       - AGENT_IMAGE=ghcr.io/georgebuilds/kalos-agent:latest
+      - AGENT_MEMORY_MB=${AGENT_MEMORY_MB:-2048}
       - PORT=${PORT:-3000}
       - WORKER_POLL_INTERVAL_MS=${WORKER_POLL_INTERVAL_MS:-2000}
       - MAX_CONCURRENT_TASKS=${MAX_CONCURRENT_TASKS:-2}

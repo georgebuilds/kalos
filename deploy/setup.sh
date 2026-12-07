@@ -85,6 +85,7 @@ fi
 
 cat > "${REPO_ROOT}/.env" <<EOF
 PORT=3000
+EXECUTOR=docker
 
 ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
 

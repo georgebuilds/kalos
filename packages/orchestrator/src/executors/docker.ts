@@ -1,4 +1,4 @@
-import { createDockerClient } from '../docker/client.js'
+import { createDockerClient, createSingleFileTar } from '../docker/client.js'
 import { getCachedInstallationToken, getGithubConfig } from '../github/auth.js'
 import { config } from '../config.js'
 import { withRetry, sleep } from '../queue/utils.js'
@@ -122,24 +122,51 @@ export class DockerExecutor implements Executor {
         REPO: task.repo,
         BASE_BRANCH: task.baseBranch,
         NEW_BRANCH: task.branch!,
-        GITHUB_TOKEN: token,
-        ANTHROPIC_API_KEY: agentApiKey,
         // Resolved kalos model id (e.g. "sonnet-4.6"); the agent maps to the
         // Claude Code --model slug via the shared registry. Worker always
         // resolves to a non-null value before reaching here.
         ...(task.modelId ? { KALOS_MODEL_ID: task.modelId } : {}),
-        // Shared mise cache so node/go/php downloads are reused across tasks.
+        // Shared mise cache mounted read-only; runtime.ts falls back to a
+        // per-task ephemeral dir if a project needs an unseeded toolchain.
         MISE_DATA_DIR: '/cache/mise',
         ...(isCiFix ? { CHECKOUT_EXISTING_BRANCH: '1', FORCE_PUSH: '1' } : {}),
       },
-      // Named volume — Docker auto-creates on first reference. The image's
-      // pre-seeded /cache/mise contents are copied into the volume on its
-      // very first mount; subsequent mounts reuse whatever the volume holds.
-      binds: [`${config.toolchainVolume}:/cache/mise`],
-      memoryBytes: 512 * 1024 * 1024,
+      // Named volume mounted read-only so a task cannot poison shared shims
+      // for subsequent tasks. Docker still copies image-seeded contents into
+      // an empty named volume on first mount.
+      binds: [`${config.toolchainVolume}:/cache/mise:ro`],
+      memoryBytes: config.agentMemoryMb * 1024 * 1024,
       capDrop: ['ALL'],
     })
-    await docker.startContainer(container.id)
+
+    // Inject secrets via an ephemeral 0600 file inside /run/secrets instead of
+    // container Env (which stays visible in `docker inspect` and /proc/1/environ).
+    // The agent reads and unlinks /run/secrets/agent.json at startup.
+    try {
+      const secretsPayload = Buffer.from(
+        JSON.stringify({
+          GITHUB_TOKEN: token,
+          ANTHROPIC_API_KEY: agentApiKey,
+        }),
+        'utf8',
+      )
+      const secretsTar = createSingleFileTar('agent.json', secretsPayload, {
+        mode: 0o600,
+        uid: 1000,
+        gid: 1000,
+        uname: 'node',
+        gname: 'node',
+      })
+      await docker.putContainerArchive(container.id, '/run/secrets', secretsTar)
+      await docker.startContainer(container.id)
+    } catch (err) {
+      try {
+        await docker.removeContainer(container.id)
+      } catch {
+        // best-effort cleanup so secrets do not linger in an unstarted container
+      }
+      throw err
+    }
 
     const exec: DockerExecution = {
       containerId: container.id,

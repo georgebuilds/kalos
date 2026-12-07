@@ -9,6 +9,12 @@ function requireInt(name: string, defaultVal: number): number {
   return n
 }
 
+function requirePositiveInt(name: string, defaultVal: number): number {
+  const n = requireInt(name, defaultVal)
+  if (n <= 0) throw new Error(`${name} must be a positive integer, got '${n}'`)
+  return n
+}
+
 function expandHome(p: string): string {
   return p.startsWith('~/') ? join(homedir(), p.slice(2)) : p
 }
@@ -20,6 +26,10 @@ function requireBool(name: string, defaultVal: boolean): boolean {
   if (raw === '0' || raw === 'false') return false
   throw new Error(`${name} must be '0', '1', 'false', or 'true', got '${raw}'`)
 }
+
+// Validate boot-time values for env vars that are also read lazily via getters.
+requirePositiveInt('AGENT_MEMORY_MB', 2048)
+requireBool('KALOS_TRUST_PROXY', false)
 
 // Static fields are captured at module load — they don't change at runtime.
 // Wizard-mutable fields (API keys, GitHub App vars, webhook secret) are exposed
@@ -49,7 +59,12 @@ export const config = Object.freeze({
   // for new (lang, version) pairs. Pre-seeded versions baked into the agent
   // image are copied in by Docker on the volume's first mount.
   toolchainVolume: process.env.KALOS_TOOLCHAIN_VOLUME ?? 'kalos-mise-cache',
-  trustProxy: requireBool('KALOS_TRUST_PROXY', false),
+  get agentMemoryMb() {
+    return requirePositiveInt('AGENT_MEMORY_MB', 2048)
+  },
+  get trustProxy() {
+    return requireBool('KALOS_TRUST_PROXY', false)
+  },
   // ── Wizard-mutable. Lazy reads. ──────────────────────────────────────────
   get kalosApiKey() {
     return process.env.KALOS_API_KEY
