@@ -17,3 +17,13 @@ updates:
       github-actions:
         patterns:
           - "*"
+
+  - package-ecosystem: docker
+    directory: /packages/agent
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /packages/orchestrator
+    schedule:
+      interval: weekly

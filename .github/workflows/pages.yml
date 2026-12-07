@@ -3,6 +3,9 @@ name: Pages
 on:
   push:
     branches: ["main"]
+    paths:
+      - "landing/**"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -30,7 +33,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: ./docs
+          path: ./landing
 
       - name: Deploy to GitHub Pages
         id: deployment
