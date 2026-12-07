@@ -11,7 +11,7 @@ import {
 import { cancelTask } from '../queue/worker.js'
 import { getModel } from '@kalos/shared/models'
 import { apiKeyMiddleware } from '../auth.js'
-import { config } from '../config.js'
+import { checkTaskCreateRateLimit, getClientIp } from '../rate-limit.js'
 
 // Git refnames are restrictive; we narrow further to defeat argument injection
 // when the value flows into `git checkout -b <new> <base>` as a positional arg.
@@ -75,53 +75,14 @@ function parseStatusParam(raw: string | undefined): TaskStatus[] | null {
   return items as TaskStatus[]
 }
 
-// In-memory rate limiter: max 20 task creations per IP per minute.
-// Map is bounded so an attacker spraying X-Forwarded-For can't exhaust memory.
-const rateLimitMap = new Map<string, number[]>()
-const RATE_LIMIT_WINDOW_MS = 60_000
-const RATE_LIMIT_MAX = 20
-const RATE_LIMIT_MAP_MAX = 10_000
-
-function checkRateLimit(ip: string): boolean {
-  const now = Date.now()
-  const timestamps = (rateLimitMap.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS)
-
-  // Evict empty buckets opportunistically — keeps the map from accumulating
-  // one-shot IPs forever.
-  if (timestamps.length === 0) rateLimitMap.delete(ip)
-
-  if (timestamps.length >= RATE_LIMIT_MAX) return false
-
-  // Cap total entries: when full, drop the oldest insertion (Map preserves insertion order).
-  if (rateLimitMap.size >= RATE_LIMIT_MAP_MAX && !rateLimitMap.has(ip)) {
-    const oldest = rateLimitMap.keys().next().value
-    if (oldest !== undefined) rateLimitMap.delete(oldest)
-  }
-
-  timestamps.push(now)
-  rateLimitMap.set(ip, timestamps)
-  return true
-}
-
-// Only honour X-Forwarded-For when explicitly trusted — otherwise it's attacker-controlled.
-const TRUST_PROXY = config.trustProxy
-
-function clientIp(c: { req: { header: (n: string) => string | undefined } }): string {
-  if (TRUST_PROXY) {
-    const xff = c.req.header('x-forwarded-for')
-    if (xff) return xff.split(',')[0]!.trim()
-  }
-  return 'unknown'
-}
-
 export const tasksRouter = new Hono()
 
 // API key auth — required when KALOS_API_KEY is set
 tasksRouter.use('*', apiKeyMiddleware)
 
 tasksRouter.post('/', async (c) => {
-  const ip = clientIp(c)
-  if (!checkRateLimit(ip)) {
+  const ip = getClientIp(c)
+  if (!checkTaskCreateRateLimit(ip)) {
     return c.json({ error: 'Too many requests' }, 429)
   }
   let data: { repo: string; baseBranch: string; description: string; modelId: string | null }

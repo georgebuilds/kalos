@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import * as path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -138,12 +138,53 @@ function buildCsp(nonce: string): string {
   ].join('; ')
 }
 
-// Dashboard auth. The dashboard runs in a browser, which can't set custom
-// headers on navigation. The old design accepted the API key via ?key= in the
-// URL, which leaked it into proxy logs, browser history, and bookmarks. The
-// new flow accepts ?key= once at the root, sets an HttpOnly cookie, and
-// redirects to a clean URL — every subsequent request authenticates via the
-// cookie, so the raw key never reappears in the URL bar.
+// Dashboard auth. The dashboard runs in a browser, which cannot set custom
+// headers on navigation. The flow accepts ?key= once at the root, mints an
+// expiring HMAC-SHA256 session token (never storing raw KALOS_API_KEY in the
+// cookie), sets an HttpOnly cookie, and redirects to a clean URL.
+const SESSION_TOKEN_CONTEXT = 'kalos:dashboard-session:v1'
+
+function signSessionToken(apiKey: string, expiresAtMs: number): string {
+  const mac = createHmac('sha256', apiKey)
+    .update(`${SESSION_TOKEN_CONTEXT}:${expiresAtMs}`)
+    .digest('hex')
+  return `${expiresAtMs}.${mac}`
+}
+
+export function createSessionToken(
+  apiKey: string,
+  nowMs: number = Date.now(),
+  ttlSeconds: number = SESSION_TTL_SECONDS,
+): string {
+  return signSessionToken(apiKey, nowMs + ttlSeconds * 1000)
+}
+
+export function verifySessionToken(
+  token: string,
+  apiKey: string,
+  nowMs: number = Date.now(),
+): boolean {
+  const dot = token.indexOf('.')
+  if (dot <= 0) return false
+  const expStr = token.slice(0, dot)
+  if (!/^\d+$/.test(expStr)) return false
+  const expiresAtMs = Number(expStr)
+  if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= nowMs) return false
+  const expected = signSessionToken(apiKey, expiresAtMs)
+  return safeEqual(token, expected)
+}
+
+function isSecureRequest(c: {
+  req: { url: string; header: (n: string) => string | undefined }
+}): boolean {
+  if (c.req.url.startsWith('https://')) return true
+  if (config.trustProxy) {
+    const proto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+    return proto === undefined || proto === 'https'
+  }
+  return false
+}
+
 function isAuthorized(
   c: {
     req: { header: (n: string) => string | undefined; query: (k: string) => string | undefined }
@@ -153,21 +194,23 @@ function isAuthorized(
   const header = c.req.header('X-Api-Key')
   if (header && safeEqual(header, apiKey)) return true
   const cookie = parseCookie(c.req.header('cookie'), SESSION_COOKIE)
-  if (cookie && safeEqual(cookie, apiKey)) return true
+  if (cookie && verifySessionToken(cookie, apiKey)) return true
   return false
 }
 
 uiRouter.get('/', (c) => {
   const apiKey = config.kalosApiKey
   if (apiKey) {
-    // One-shot ?key= → cookie + redirect to clean URL. Keeps the key out of
-    // browser history beyond this single hop.
+    // One-shot ?key= -> HMAC cookie + redirect to clean URL. Keeps the key out
+    // of browser history beyond this single hop and out of the cookie jar.
     const queryKey = c.req.query('key')
     if (queryKey !== undefined) {
       if (!safeEqual(queryKey, apiKey)) return c.text('Unauthorized', 401)
+      const sessionToken = createSessionToken(apiKey)
+      const secureAttr = isSecureRequest(c) ? '; Secure' : ''
       c.header(
         'Set-Cookie',
-        `${SESSION_COOKIE}=${encodeURIComponent(queryKey)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_SECONDS}`,
+        `${SESSION_COOKIE}=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_SECONDS}${secureAttr}`,
       )
       return c.redirect('/', 303)
     }
