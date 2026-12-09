@@ -6,6 +6,8 @@ coverage/
 *.db-wal
 .env
 kalos.pem
+opencode-auth.json
+deploy/docker-compose.auth.yml
 data/
 .opencode/
 orca.yaml

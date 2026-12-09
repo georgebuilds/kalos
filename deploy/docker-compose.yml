@@ -6,14 +6,14 @@ services:
     image: ghcr.io/georgebuilds/kalos-orchestrator:latest
     pull_policy: always
     ports:
-      - "${PORT:-3000}:3000"
+      - '${PORT:-3000}:3000'
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - kalos-data:/app/packages/orchestrator/data
       - ./kalos.pem:/app/kalos.pem:ro
-      # Optional: mount a chmod 600 `opencode auth export --standalone` bundle
-      # and set KALOS_OPENCODE_AUTH_FILE=/app/opencode-auth.json in .env.
-      # - ./opencode-auth.json:/app/opencode-auth.json:ro
+      # Optional auth export bundle. deploy/setup.sh generates
+      # deploy/docker-compose.auth.yml to mount it when that provider is used.
+      # To mount manually, add: - ./opencode-auth.json:/app/opencode-auth.json:ro
     env_file: .env
     environment:
       - EXECUTOR=docker
@@ -26,6 +26,11 @@ services:
       - MAX_CONCURRENT_TASKS=${MAX_CONCURRENT_TASKS:-2}
       - TASK_TIMEOUT_MS=${TASK_TIMEOUT_MS:-600000}
       - GITHUB_APP_PRIVATE_KEY_PATH=/app/kalos.pem
+    # The orchestrator runs as USER node. Match the host docker socket's group
+    # so the mounted /var/run/docker.sock is readable; setup.sh and the
+    # Makefile populate DOCKER_GID from the host socket.
+    group_add:
+      - '${DOCKER_GID:-0}'
     restart: unless-stopped
 
 volumes:
