@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { normalizeRepoFullName } from '@kalos/shared'
 
 function git(args: string[], workDir: string): string {
   const result = spawnSync('git', args, {
@@ -13,13 +14,28 @@ function git(args: string[], workDir: string): string {
   return result.stdout.toString()
 }
 
-// Pass auth via header rather than URL so the token is never persisted in .git/config
+// Pass auth via a transient git config environment variable rather than the
+// URL or argv. `-c http.extraheader=...` would expose the token in
+// /proc/<pid>/cmdline and `ps` output while clone/fetch/push run.
+export function buildGitAuthEnv(
+  token: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env = { ...baseEnv }
+  const parsed = Number.parseInt(env.GIT_CONFIG_COUNT ?? '', 10)
+  const count = Number.isInteger(parsed) && parsed >= 0 ? parsed : 0
+  env.GIT_CONFIG_COUNT = String(count + 1)
+  env[`GIT_CONFIG_KEY_${count}`] = 'http.extraheader'
+  env[`GIT_CONFIG_VALUE_${count}`] = `AUTHORIZATION: bearer ${token}`
+  return env
+}
+
 function gitWithAuth(token: string, args: string[], workDir?: string): string {
-  const result = spawnSync(
-    'git',
-    ['-c', `http.extraheader=AUTHORIZATION: bearer ${token}`, ...args],
-    { ...(workDir ? { cwd: workDir } : {}), stdio: ['ignore', 'pipe', 'pipe'] },
-  )
+  const result = spawnSync('git', args, {
+    ...(workDir ? { cwd: workDir } : {}),
+    env: buildGitAuthEnv(token),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   if (result.status !== 0) {
     throw new Error(
       result.stderr?.toString() ?? `git ${args.join(' ')} exited with ${result.status}`,
@@ -30,7 +46,12 @@ function gitWithAuth(token: string, args: string[], workDir?: string): string {
 
 export function cloneRepo(repo: string, token: string, targetDir: string, branch?: string): void {
   const branchArgs = branch ? ['--branch', branch, '--single-branch'] : []
-  gitWithAuth(token, ['clone', ...branchArgs, `https://github.com/${repo}.git`, targetDir])
+  gitWithAuth(token, [
+    'clone',
+    ...branchArgs,
+    `https://github.com/${normalizeRepoFullName(repo)}.git`,
+    targetDir,
+  ])
   git(['config', 'user.email', 'kalos-agent'], targetDir)
   git(['config', 'user.name', 'kalos[bot]'], targetDir)
 }
