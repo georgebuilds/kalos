@@ -1,5 +1,15 @@
 import { describe, test, expect } from 'vitest'
-import { parseDockerLogs } from './client.js'
+import { buildContainerLogsPath, parseDockerLogs } from './client.js'
+
+describe('buildContainerLogsPath', () => {
+  test('does not cap logs with tail=1000 when bounded by since/until', () => {
+    const path = buildContainerLogsPath('container-123', 1_700_000_000, 1_700_000_100)
+    expect(path).toBe(
+      '/containers/container-123/logs?stdout=1&stderr=1&follow=0&timestamps=0&tail=all&since=1700000000&until=1700000100',
+    )
+    expect(path).not.toContain('tail=1000')
+  })
+})
 
 describe('parseDockerLogs', () => {
   function makeFrame(streamType: number, message: string): Buffer {

@@ -7,6 +7,7 @@ import {
   resolveProviderCredentials,
 } from '../credentials.js'
 import { withRetry, sleep } from '../queue/utils.js'
+import { RetainedLines, TailText } from './bounded.js'
 import type { Task } from '../db/index.js'
 import type { Executor, ExecutionResult } from './executor.js'
 
@@ -26,8 +27,8 @@ function makeNotifier(): DataNotifier {
 type DockerExecution = {
   containerId: string
   aborted: boolean
-  allLines: string[]
-  stdout: string
+  lines: RetainedLines
+  stdout: TailText
   done: boolean
   exitCode: number | null
   notifier: DataNotifier
@@ -45,8 +46,8 @@ export class DockerExecutor implements Executor {
     const exec: DockerExecution = {
       containerId: executionId,
       aborted: false,
-      allLines: [],
-      stdout: '',
+      lines: new RetainedLines(),
+      stdout: new TailText(),
       done: false,
       exitCode: null,
       notifier: makeNotifier(),
@@ -87,8 +88,8 @@ export class DockerExecutor implements Executor {
         }
 
         const newLines = finalLogs.split('\n').filter((l) => l.trim().length > 0)
-        exec.allLines.push(...newLines)
-        exec.stdout += finalLogs
+        for (const line of newLines) exec.lines.push(line)
+        exec.stdout.push(finalLogs)
         exec.exitCode = info.State.ExitCode
         exec.done = true
         this.notify(exec)
@@ -102,8 +103,8 @@ export class DockerExecutor implements Executor {
         )
         if (logs.trim().length > 0) {
           const newLines = logs.split('\n').filter((l) => l.trim().length > 0)
-          exec.allLines.push(...newLines)
-          exec.stdout += logs
+          for (const line of newLines) exec.lines.push(line)
+          exec.stdout.push(logs)
           this.notify(exec)
         }
         // Docker `since` is inclusive and `until` is exclusive, so bounding
@@ -180,8 +181,8 @@ export class DockerExecutor implements Executor {
     const exec: DockerExecution = {
       containerId: container.id,
       aborted: false,
-      allLines: [],
-      stdout: '',
+      lines: new RetainedLines(),
+      stdout: new TailText(),
       done: false,
       exitCode: null,
       notifier: makeNotifier(),
@@ -205,8 +206,11 @@ export class DockerExecutor implements Executor {
     let consumed = 0
 
     while (true) {
-      while (consumed < exec.allLines.length) {
-        yield exec.allLines[consumed++]!
+      if (consumed < exec.lines.earliestIndex) consumed = exec.lines.earliestIndex
+      while (consumed < exec.lines.length) {
+        const line = exec.lines.at(consumed)
+        consumed++
+        if (line !== undefined) yield line
       }
       if (exec.done) return
       await exec.notifier.promise
@@ -220,7 +224,7 @@ export class DockerExecutor implements Executor {
       await exec.notifier.promise
     }
 
-    return { exitCode: exec.exitCode ?? -1, stdout: exec.stdout, stderr: '' }
+    return { exitCode: exec.exitCode ?? -1, stdout: exec.stdout.toString(), stderr: '' }
   }
 
   async cleanup(executionId: string): Promise<void> {
