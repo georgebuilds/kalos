@@ -1,12 +1,13 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ulid } from 'ulid'
 import { getCachedInstallationToken, getGithubConfig } from '../github/auth.js'
 import { config } from '../config.js'
+import { RetainedLines, TailText } from './bounded.js'
 import {
   buildAgentSecretsPayload,
   loadExtraOpenCodeConfigContent,
@@ -50,6 +51,34 @@ export const SAFE_HOST_ENV_ALLOWLIST = new Set([
   'https_proxy',
   'no_proxy',
 ])
+
+/**
+ * Remove per-task secret files left behind by an orchestrator crash. Called
+ * once at process-mode startup before the worker dispatches anything; live
+ * tasks are not possible yet, and the agent unlinks its file immediately.
+ */
+export function sweepStaleSecrets(workspaceRoot: string = config.workspaceRoot): number {
+  if (!existsSync(workspaceRoot)) return 0
+  let entries
+  try {
+    entries = readdirSync(workspaceRoot, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let removed = 0
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.startsWith('.secrets-') || !entry.name.endsWith('.json')) {
+      continue
+    }
+    try {
+      rmSync(join(workspaceRoot, entry.name), { force: true })
+      removed++
+    } catch {
+      // Best-effort cleanup; the dashboard still reports missing credentials.
+    }
+  }
+  return removed
+}
 
 export function buildAgentEnv(
   task: Task,
@@ -235,8 +264,11 @@ export class ChildProcessExecutor implements Executor {
 
     let consumed = 0
     while (true) {
-      while (consumed < exec.allLines.length) {
-        yield exec.allLines[consumed++]!
+      if (consumed < exec.lines.earliestIndex) consumed = exec.lines.earliestIndex
+      while (consumed < exec.lines.length) {
+        const line = exec.lines.at(consumed)
+        consumed++
+        if (line !== undefined) yield line
       }
       if (exec.done) return
       await exec.notifierPromise
@@ -288,7 +320,7 @@ class ChildExecution {
   readonly proc: AgentChildProcess
   readonly workspace: string
   readonly secretsFile: string
-  readonly allLines: string[] = []
+  readonly lines = new RetainedLines()
   stdoutText = ''
   stderrText = ''
   done = false
@@ -308,7 +340,7 @@ class ChildExecution {
     this.proc.once('error', (err) => {
       const msg = err instanceof Error ? err.message : String(err)
       this.stderrText = this.stderrText ? `${this.stderrText}\n${msg}` : msg
-      this.allLines.push(msg)
+      this.lines.push(msg)
       try {
         rmSync(this.secretsFile, { force: true })
       } catch {
@@ -334,11 +366,11 @@ class ChildExecution {
   async start(): Promise<void> {
     const [stdout, stderr] = await Promise.all([
       readLines(this.proc.stdout, (line) => {
-        this.allLines.push(line)
+        this.lines.push(line)
         this.notify()
       }),
       readLines(this.proc.stderr, (line) => {
-        this.allLines.push(line)
+        this.lines.push(line)
         this.notify()
       }),
     ])
@@ -387,11 +419,11 @@ async function readLines(
   stream: NodeJS.ReadableStream,
   onLine: (line: string) => void,
 ): Promise<string> {
-  const fullLines: string[] = []
+  const tail = new TailText()
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
   for await (const line of rl) {
-    fullLines.push(line)
     onLine(line)
+    tail.push(`${line}\n`)
   }
-  return fullLines.join('\n')
+  return tail.toString()
 }

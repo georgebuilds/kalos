@@ -15,6 +15,7 @@ import { startWorker, stopWorker } from './queue/worker.js'
 import { isSetupComplete, setSetting } from './db/index.js'
 import { ensureSetupReady } from './startup.js'
 import { runWizard } from './wizard/index.js'
+import { sweepStaleSecrets } from './executors/child-process.js'
 
 try {
   await ensureSetupReady({
@@ -75,6 +76,17 @@ if (
     `[orchestrator] opencode binary ("${config.opencodeBin}") is not available — ${needs} will fail until it is installed or KALOS_OPENCODE_BIN is set.`,
   )
   console.warn('[orchestrator] Install OpenCode from: https://opencode.ai')
+}
+
+if (config.executor === 'process') {
+  try {
+    const removed = sweepStaleSecrets()
+    if (removed > 0) {
+      console.log(`[orchestrator] removed ${removed} stale process secret file(s)`)
+    }
+  } catch (err) {
+    console.error('[orchestrator] stale secret sweep failed (continuing startup):', err)
+  }
 }
 
 try {
