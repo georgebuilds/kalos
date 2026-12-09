@@ -14,6 +14,7 @@ import {
 } from '../db/index.js'
 import { cancelTask } from '../queue/worker.js'
 import { parseOpenCodeModelId } from '@kalos/shared/models'
+import { normalizeRepoFullName } from '@kalos/shared'
 import { checkTaskCreateRateLimit } from '../rate-limit.js'
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -81,7 +82,7 @@ export function createMcpServer(opts: { clientIp?: string } = {}): McpServer {
       const id = ulid()
       insertTask({
         id,
-        repo,
+        repo: normalizeRepoFullName(repo),
         description,
         baseBranch: baseBranch ?? 'main',
         modelId: normalizedModelId,

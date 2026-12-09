@@ -10,6 +10,7 @@ import {
 } from '../db/index.js'
 import { cancelTask } from '../queue/worker.js'
 import { parseOpenCodeModelId } from '@kalos/shared/models'
+import { normalizeRepoFullName } from '@kalos/shared'
 import { apiKeyMiddleware } from '../auth.js'
 import { checkTaskCreateRateLimit, getClientIp } from '../rate-limit.js'
 
@@ -34,7 +35,8 @@ function validateCreateTask(body: unknown): {
   if (typeof body !== 'object' || body === null) throw new Error('Invalid body')
   const b = body as Record<string, unknown>
   if (typeof b.repo !== 'string' || !b.repo) throw new Error('repo is required')
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(b.repo) || b.repo.includes('..'))
+  const repo = normalizeRepoFullName(b.repo)
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.includes('..'))
     throw new Error('repo must be in owner/repo format')
   if (typeof b.description !== 'string' || !b.description)
     throw new Error('description is required')
@@ -54,7 +56,7 @@ function validateCreateTask(body: unknown): {
     modelId = parsed.id
   }
   return {
-    repo: b.repo,
+    repo,
     baseBranch,
     description: b.description,
     modelId,

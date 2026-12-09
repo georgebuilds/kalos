@@ -6,6 +6,7 @@ import {
   listRepoSettings,
 } from '../db/index.js'
 import { normalizeModelId, parseOpenCodeModelId } from '@kalos/shared/models'
+import { normalizeRepoFullName } from '@kalos/shared'
 import { apiKeyMiddleware } from '../auth.js'
 
 export const reposRouter = new Hono()
@@ -17,7 +18,7 @@ function repoFromParams(c: { req: { param: (k: string) => string } }): string | 
   const owner = c.req.param('owner')
   const repo = c.req.param('repo')
   if (!owner || !repo) return null
-  const full = `${owner}/${repo}`
+  const full = normalizeRepoFullName(`${owner}/${repo}`)
   if (!REPO_RE.test(full) || full.includes('..')) return null
   return full
 }

@@ -189,13 +189,15 @@ describe('POST / — validateCreateTask', () => {
     expect(res.status).toBe(400)
   })
 
-  test('accepts repo with dots and hyphens', async () => {
+  test('accepts repo with dots and hyphens and strips one .git suffix before storing', async () => {
     const res = await request('/', {
       method: 'POST',
       body: JSON.stringify({ repo: 'owner-name/repo.git', description: 'task' }),
       headers: { 'Content-Type': 'application/json' },
     })
     expect(res.status).toBe(201)
+    const [insertArg] = mockInsertTask.mock.calls[0]! as unknown as [{ repo: string }]
+    expect(insertArg.repo).toBe('owner-name/repo')
   })
 
   test('normalizes legacy modelId (including retired sonnet-4.5) and accepts provider/model#variant', async () => {

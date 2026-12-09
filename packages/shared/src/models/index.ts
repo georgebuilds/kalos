@@ -293,7 +293,15 @@ export function parseOpenCodeModelId(raw: string): ParsedOpenCodeModelId | null 
   if (typeof raw !== 'string' || raw.length === 0) return null
   if (/\s/.test(raw)) return null
   const normalized = normalizeModelId(raw)
-  if (normalized.includes('..') || normalized.startsWith('-')) return null
+  const modelPath = normalized.split('#', 1)[0]!
+  if (
+    normalized.includes('..') ||
+    normalized.startsWith('-') ||
+    normalized.includes('//') ||
+    modelPath.endsWith('/')
+  ) {
+    return null
+  }
   const match = OPENCODE_MODEL_ID_RE.exec(normalized)
   if (!match) return null
   return {
