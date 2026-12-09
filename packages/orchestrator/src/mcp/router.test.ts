@@ -12,7 +12,7 @@ const {
 } = vi.hoisted(() => ({
   mockInsertTask: vi.fn((_task: unknown) => {}),
   mockGetTask: vi.fn((_id: string) => undefined as any),
-  mockGetLogsForTaskSince: vi.fn((_id: string, _since: number) => [] as any[]),
+  mockGetLogsForTaskSince: vi.fn((_id: string, _since: number, _limit?: number) => [] as any[]),
   mockGetRecentTasksFiltered: vi.fn((_status: unknown, _limit: number) => [] as any[]),
   mockCancelTask: vi.fn(async (_id: string) => true),
 }))
@@ -30,7 +30,7 @@ vi.mock('../queue/worker.js', () => ({
 }))
 
 const { mcpRouter, MCP_MAX_BODY_BYTES } = await import('./router.js')
-const { MCP_SERVER_VERSION } = await import('./server.js')
+const { MCP_SERVER_VERSION, TASK_LOG_PAGE_SIZE } = await import('./server.js')
 const { RATE_LIMIT_MAX, resetTaskCreateRateLimit } = await import('../rate-limit.js')
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -319,6 +319,60 @@ describe('MCP tools and rate limiting', () => {
     })
     expect(mockCancelTask).toHaveBeenCalledWith('t-1')
     expect((await parseMcpResponse(cancelRes)).result.isError).toBeUndefined()
+  })
+
+  test('get_task_logs returns 200-line pages with cursor continuation and a final page', async () => {
+    const allLogs = Array.from({ length: 450 }, (_, index) => ({
+      id: index + 1,
+      line: `line ${index}`,
+      ts: 1_000 + index,
+    }))
+    mockGetTask.mockReturnValue({ id: 't-paged', status: 'running' })
+    mockGetLogsForTaskSince.mockImplementation(
+      (_id: string, since: number, limit = TASK_LOG_PAGE_SIZE) =>
+        allLogs.filter((log) => log.id > since).slice(0, limit),
+    )
+
+    async function fetchPage(since: number): Promise<{
+      logs: Array<{ id: number; line: string; ts: number }>
+      nextCursor: number
+    }> {
+      const res = await mcpPost({
+        jsonrpc: '2.0',
+        id: since,
+        method: 'tools/call',
+        params: { name: 'get_task_logs', arguments: { id: 't-paged', since } },
+      })
+      const body = await parseMcpResponse(res)
+      expect(body.result.isError).toBeUndefined()
+      return JSON.parse(body.result.content[0].text)
+    }
+
+    const first = await fetchPage(0)
+    expect(first.logs).toHaveLength(200)
+    expect(first.logs[0]!.id).toBe(1)
+    expect(first.logs[199]!.id).toBe(200)
+    expect(first.nextCursor).toBe(200)
+
+    const second = await fetchPage(first.nextCursor)
+    expect(second.logs).toHaveLength(200)
+    expect(second.logs[0]!.id).toBe(201)
+    expect(second.logs[199]!.id).toBe(400)
+    expect(second.nextCursor).toBe(400)
+
+    const final = await fetchPage(second.nextCursor)
+    expect(final.logs).toHaveLength(50)
+    expect(final.logs[0]!.id).toBe(401)
+    expect(final.logs[49]!.id).toBe(450)
+    expect(final.nextCursor).toBe(450)
+
+    const ids = [...first.logs, ...second.logs, ...final.logs].map((log) => log.id)
+    expect(ids).toEqual(allLogs.map((log) => log.id))
+    expect(new Set(ids).size).toBe(allLogs.length)
+    expect(mockGetLogsForTaskSince).toHaveBeenCalledWith('t-paged', 0, TASK_LOG_PAGE_SIZE)
+
+    const empty = await fetchPage(final.nextCursor)
+    expect(empty).toEqual({ logs: [], nextCursor: 450 })
   })
 
   test('create_task normalizes one trailing .git from the repository name', async () => {

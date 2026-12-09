@@ -261,6 +261,9 @@ const stmts = {
   insertLog: db.prepare(`INSERT INTO task_logs (task_id, line, ts) VALUES ($task_id, $line, $ts)`),
   getLogs: db.prepare(`SELECT * FROM task_logs WHERE task_id = ? ORDER BY id ASC`),
   getLogsSince: db.prepare(`SELECT * FROM task_logs WHERE task_id = ? AND id > ? ORDER BY id ASC`),
+  getLogsSincePage: db.prepare(
+    `SELECT * FROM task_logs WHERE task_id = ? AND id > ? ORDER BY id ASC LIMIT ?`,
+  ),
   getLogsTail: db.prepare(`SELECT * FROM task_logs WHERE task_id = ? ORDER BY id DESC LIMIT ?`),
   getRecentTasks: db.prepare(`SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?`),
   insertPrReview: db.prepare(
@@ -336,8 +339,13 @@ export function getLogsForTask(taskId: string): TaskLog[] {
   return (stmts.getLogs.all(taskId) as Record<string, unknown>[]).map(rowToTaskLog)
 }
 
-export function getLogsForTaskSince(taskId: string, afterId: number): TaskLog[] {
-  return (stmts.getLogsSince.all(taskId, afterId) as Record<string, unknown>[]).map(rowToTaskLog)
+export function getLogsForTaskSince(taskId: string, afterId: number, limit?: number): TaskLog[] {
+  const rows = (
+    limit === undefined
+      ? stmts.getLogsSince.all(taskId, afterId)
+      : stmts.getLogsSincePage.all(taskId, afterId, Math.max(0, Math.floor(limit)))
+  ) as Record<string, unknown>[]
+  return rows.map(rowToTaskLog)
 }
 
 export function getLogTailForTask(taskId: string, limit: number): TaskLog[] {

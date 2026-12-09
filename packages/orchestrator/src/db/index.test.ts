@@ -196,6 +196,24 @@ describe('appendLogs / getLogsForTask / getLogsForTaskSince', () => {
     const since = getLogsForTaskSince('db-1', 0)
     expect(since.length).toBe(all.length)
   })
+
+  test('getLogsForTaskSince pages exactly 200 rows and continues without gaps or duplicates', () => {
+    const lines = Array.from({ length: 450 }, (_, index) => `paged line ${index}`)
+    appendLogs('db-page', lines.join('\n'))
+
+    const first = getLogsForTaskSince('db-page', 0, 200)
+    const second = getLogsForTaskSince('db-page', first[first.length - 1]!.id, 200)
+    const final = getLogsForTaskSince('db-page', second[second.length - 1]!.id, 200)
+
+    expect(first).toHaveLength(200)
+    expect(second).toHaveLength(200)
+    expect(final).toHaveLength(50)
+
+    const all = [...first, ...second, ...final]
+    expect(all.map((log) => log.line)).toEqual(lines)
+    expect(new Set(all.map((log) => log.id)).size).toBe(lines.length)
+    expect(getLogsForTaskSince('db-page', final[final.length - 1]!.id, 200)).toEqual([])
+  })
 })
 
 describe('getSetting / setSetting / isSetupComplete', () => {

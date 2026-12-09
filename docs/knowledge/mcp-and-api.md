@@ -43,7 +43,7 @@ Exposed tools:
 - `get_task`: Returns full JSON task details by `id`.
 - `list_tasks`: Lists recent tasks with optional `status` array filter and `limit` (1 to 100).
 - `cancel_task`: Cancels a `pending` or `running` task and returns `{ id, status }`.
-- `get_task_logs`: Returns paginated `{ logs, nextCursor }` using a numeric `since` log-row cursor.
+- `get_task_logs`: Returns up to 200 log rows per call as `{ logs, nextCursor }`; pass the returned `nextCursor` back as `since` to continue after the last returned line.
 
 ## GitHub Webhooks
 
