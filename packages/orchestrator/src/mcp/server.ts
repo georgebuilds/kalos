@@ -23,6 +23,8 @@ const TASK_STATUS_VALUES = TASK_STATUSES as readonly TaskStatus[]
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
+export const TASK_LOG_PAGE_SIZE = 200
+
 function readPackageVersion(): string {
   try {
     const pkg = JSON.parse(readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')) as {
@@ -148,7 +150,7 @@ export function createMcpServer(opts: { clientIp?: string } = {}): McpServer {
   server.registerTool(
     'get_task_logs',
     {
-      description: 'Get logs for a Kalos task, with optional cursor for pagination.',
+      description: `Get up to ${TASK_LOG_PAGE_SIZE} logs for a Kalos task. Pass the returned nextCursor as since to continue.`,
       inputSchema: {
         id: z.string(),
         since: z.number().int().min(0).optional(),
@@ -158,7 +160,7 @@ export function createMcpServer(opts: { clientIp?: string } = {}): McpServer {
       const task = getTask(id)
       if (!task) return toolError(`Task not found: ${id}`)
       const cursor = since ?? 0
-      const logs = getLogsForTaskSince(id, cursor)
+      const logs = getLogsForTaskSince(id, cursor, TASK_LOG_PAGE_SIZE)
       const nextCursor = logs.length > 0 ? logs[logs.length - 1]!.id : cursor
       return {
         content: [{ type: 'text' as const, text: JSON.stringify({ logs, nextCursor }) }],

@@ -151,7 +151,7 @@ Kalos exposes its task management as an MCP server via Streamable HTTP (spec `20
 | `get_task` | `id` | Full task object |
 | `list_tasks` | `limit?` (default 20, max 100), `status?` (array of `pending\|running\|completed\|failed\|cancelled`) | Array of task objects |
 | `cancel_task` | `id` | `{ id, status }` — error if task not cancellable |
-| `get_task_logs` | `id`, `since?` (log row ID cursor, default 0) | `{ logs: [{id, line, ts}], nextCursor }` |
+| `get_task_logs` | `id`, `since?` (log row ID cursor, default 0) | `{ logs: [{id, line, ts}], nextCursor }`, up to 200 lines per call |
 
 Pass `status: ["pending", "running"]` to `list_tasks` to get "active jobs".
 
