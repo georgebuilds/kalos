@@ -80,6 +80,13 @@ export const WIZARD_PROVIDERS: readonly WizardProviderChoice[] = [
   },
 ] as const
 
+export const GITHUB_APP_PERMISSIONS = [
+  { name: 'Contents', level: 'Read & Write' },
+  { name: 'Pull requests', level: 'Read & Write' },
+  { name: 'Metadata', level: 'Read-only' },
+  { name: 'Checks', level: 'Read-only' },
+] as const
+
 const SAFE_VALIDATE_ENV_ALLOWLIST = new Set([
   'PATH',
   'HOME',
@@ -492,9 +499,9 @@ async function wizard(): Promise<void> {
         dim('   • Webhooks:      ') + cyan('uncheck "Active"'),
         '',
         dim('3. Set these permissions:'),
-        dim('   • Contents       →  ') + cyan('Read & Write'),
-        dim('   • Pull requests  →  ') + cyan('Read & Write'),
-        dim('   • Metadata       →  ') + cyan('Read-only'),
+        ...GITHUB_APP_PERMISSIONS.map(
+          (permission) => dim(`   • ${permission.name.padEnd(15)}→  `) + cyan(permission.level),
+        ),
         '',
         dim('4. Click ') + cyan('"Create GitHub App"'),
       ].join('\n'),

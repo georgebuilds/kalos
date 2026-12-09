@@ -180,6 +180,12 @@ export function parseDockerLogs(buffer: Buffer): string {
   return frames.join('')
 }
 
+export function buildContainerLogsPath(id: string, since?: number, until?: number): string {
+  const sinceParam = since !== undefined ? `&since=${since}` : ''
+  const untilParam = until !== undefined ? `&until=${until}` : ''
+  return `/containers/${id}/logs?stdout=1&stderr=1&follow=0&timestamps=0&tail=all${sinceParam}${untilParam}`
+}
+
 export function createDockerClient(socketPath?: string): DockerClient {
   const sock = socketPath ?? config.dockerSocket
 
@@ -251,11 +257,9 @@ export function createDockerClient(socketPath?: string): DockerClient {
     },
 
     async getContainerLogs(id, since, until) {
-      const sinceParam = since !== undefined ? `&since=${since}` : ''
-      const untilParam = until !== undefined ? `&until=${until}` : ''
       const { status, buf } = await rawRequest({
         method: 'GET',
-        path: `/containers/${id}/logs?stdout=1&stderr=1&follow=0&timestamps=0&tail=1000${sinceParam}${untilParam}`,
+        path: buildContainerLogsPath(id, since, until),
         socketPath: sock,
       })
       if (status < 200 || status >= 300) {

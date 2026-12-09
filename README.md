@@ -169,7 +169,7 @@ scp ~/Downloads/your-app.pem root@YOUR_SERVER_IP:/opt/kalos/kalos.pem
 bash /opt/kalos/deploy/setup.sh
 ```
 
-The script walks you through provider credentials (API key or `KALOS_OPENCODE_AUTH_FILE` mount) and every environment variable interactively, pulls the published images, and starts the stack. Takes about two minutes.
+The script walks you through provider credentials (API key or `KALOS_OPENCODE_AUTH_FILE` mount) and every environment variable interactively, pulls the published images, starts the stack, and configures Docker socket group access from the host socket. Takes about two minutes.
 
 #### 4. Verify
 

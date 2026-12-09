@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: packages/orchestrator/Dockerfile
     ports:
-      - "${PORT:-3000}:3000"
+      - '${PORT:-3000}:3000'
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - kalos-data:/app/packages/orchestrator/data
@@ -24,6 +24,8 @@ services:
       - MAX_CONCURRENT_TASKS=${MAX_CONCURRENT_TASKS:-3}
       - TASK_TIMEOUT_MS=${TASK_TIMEOUT_MS:-600000}
       - GITHUB_APP_PRIVATE_KEY_PATH=/app/kalos.pem
+    group_add:
+      - '${DOCKER_GID:-0}'
     restart: unless-stopped
 
 volumes:

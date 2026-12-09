@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  GITHUB_APP_PERMISSIONS,
   WIZARD_PROVIDERS,
   buildWizardModelOptions,
   resolveAuthExportFilePath,
@@ -38,6 +39,11 @@ afterEach(() => {
 })
 
 describe('wizard OpenCode validation', () => {
+  test('GitHub App instructions include the Checks read permission needed for check_run events', () => {
+    expect(GITHUB_APP_PERMISSIONS).toContainEqual({ name: 'Checks', level: 'Read-only' })
+    expect(GITHUB_APP_PERMISSIONS).toContainEqual({ name: 'Contents', level: 'Read & Write' })
+  })
+
   test('validates provider API key in isolated ephemeral XDG_* directories and cleans them up', async () => {
     const dir = makeTempDir()
     const recordFile = join(dir, 'record.json')

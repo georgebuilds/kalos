@@ -37,6 +37,10 @@ else
   ok "Docker already installed ($(docker --version))"
 fi
 
+# The orchestrator container runs as USER node, so it needs the host socket's
+# numeric group to talk to Docker. Persist it for compose interpolation.
+DOCKER_GID="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock 2>/dev/null || echo 0)"
+
 # ── Swap ────────────────────────────────────────────────────────────────────
 if [[ ! -f /swapfile ]]; then
   info "Creating 2 GB swapfile..."
@@ -84,6 +88,10 @@ prompt PROVIDER_CHOICE "Select provider [1-6]" "2"
 
 PROVIDER_ENV_LINE=""
 DEFAULT_MODEL_ID=""
+AUTH_COMPOSE_FILE=""
+# Drop a stale generated override when re-running setup with a different
+# provider, then recreate one only for the auth-export choice.
+rm -f "${REPO_ROOT}/deploy/docker-compose.auth.yml"
 case "${PROVIDER_CHOICE}" in
   1)
     prompt_secret OPENCODE_API_KEY "OpenCode API key"
@@ -117,7 +125,14 @@ case "${PROVIDER_CHOICE}" in
     read -rp "Press Enter once opencode-auth.json is in place, or Ctrl-C to abort..."
     [[ -f "${REPO_ROOT}/opencode-auth.json" ]] || die "opencode-auth.json not found at ${REPO_ROOT}/opencode-auth.json"
     fix_container_secret_perms "${REPO_ROOT}/opencode-auth.json"
-    ok "opencode-auth.json found (uncomment ./opencode-auth.json volume in deploy/docker-compose.yml)"
+    AUTH_COMPOSE_FILE="${REPO_ROOT}/deploy/docker-compose.auth.yml"
+    cat > "${AUTH_COMPOSE_FILE}" <<'YAML'
+services:
+  orchestrator:
+    volumes:
+      - ./opencode-auth.json:/app/opencode-auth.json:ro
+YAML
+    ok "opencode-auth.json found; generated deploy/docker-compose.auth.yml"
     PROVIDER_ENV_LINE="KALOS_OPENCODE_AUTH_FILE=/app/opencode-auth.json"
     prompt DEFAULT_MODEL_ID "Default model ID (e.g. opencode-go/deepseek-v4.1-flash, blank to configure later)" ""
     ;;
@@ -163,6 +178,7 @@ TASK_TIMEOUT_MS=600000
 CI_FIX_MAX_ATTEMPTS=3
 
 DOCKER_SOCKET=/var/run/docker.sock
+DOCKER_GID=${DOCKER_GID}
 AGENT_IMAGE=ghcr.io/georgebuilds/kalos-agent:latest
 DATABASE_URL=/app/packages/orchestrator/data/kalos.db
 KALOS_API_KEY=${KALOS_API_KEY}
@@ -179,7 +195,15 @@ docker pull ghcr.io/georgebuilds/kalos-agent:latest
 ok "Images pulled"
 
 info "Starting Kalos..."
-docker compose -f "${REPO_ROOT}/deploy/docker-compose.yml" up -d
+COMPOSE_ARGS=(
+  --project-directory "${REPO_ROOT}"
+  --project-name deploy
+  -f "${REPO_ROOT}/deploy/docker-compose.yml"
+)
+if [[ -n "${AUTH_COMPOSE_FILE}" ]]; then
+  COMPOSE_ARGS+=(-f "${AUTH_COMPOSE_FILE}")
+fi
+docker compose "${COMPOSE_ARGS[@]}" up -d
 ok "Kalos is running"
 
 if [[ -n "${DEFAULT_MODEL_ID}" ]]; then

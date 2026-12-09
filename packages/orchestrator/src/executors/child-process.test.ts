@@ -11,8 +11,14 @@ vi.mock('../github/auth.js', () => ({
   getCachedInstallationToken: async () => 'ghs_test_token',
 }))
 
-const { SAFE_HOST_ENV_ALLOWLIST, DEFAULT_AGENT_ENTRY, buildAgentEnv, ChildProcessExecutor } =
-  await import('./child-process.js')
+const {
+  SAFE_HOST_ENV_ALLOWLIST,
+  DEFAULT_AGENT_ENTRY,
+  buildAgentEnv,
+  ChildProcessExecutor,
+  sweepStaleSecrets,
+} = await import('./child-process.js')
+const { MAX_RETAINED_STDOUT_CHARS } = await import('./bounded.js')
 
 const ALL_PROVIDER_ENV_VARS = Array.from(new Set(Object.values(PROVIDER_ENV_MAP)))
 
@@ -135,6 +141,19 @@ describe('buildAgentEnv', () => {
 })
 
 describe('ChildProcessExecutor secret file delivery', () => {
+  test('sweepStaleSecrets removes only leftover .secrets-*.json files', () => {
+    const wsRoot = makeTempDir()
+    writeFileSync(join(wsRoot, '.secrets-old-task.json'), '{"GITHUB_TOKEN":"stale"}')
+    writeFileSync(join(wsRoot, '.secrets-note.txt'), 'not a secret file')
+    writeFileSync(join(wsRoot, 'keep.json'), '{}')
+
+    expect(sweepStaleSecrets(wsRoot)).toBe(1)
+    expect(existsSync(join(wsRoot, '.secrets-old-task.json'))).toBe(false)
+    expect(existsSync(join(wsRoot, '.secrets-note.txt'))).toBe(true)
+    expect(existsSync(join(wsRoot, 'keep.json'))).toBe(true)
+    expect(sweepStaleSecrets(join(wsRoot, 'missing'))).toBe(0)
+  })
+
   test('writes 0600 provider-scoped secret JSON to KALOS_SECRETS_FILE and cleans up after exit', async () => {
     const wsRoot = makeTempDir()
     const miseDir = makeTempDir()
@@ -225,6 +244,28 @@ describe('ChildProcessExecutor secret file delivery', () => {
 
     await executor.cleanup(executionId)
     expect(existsSync(join(wsRoot, 'TASKSPAWNERR'))).toBe(false)
+  })
+
+  test('bounds captured stdout while retaining the final PR_URL bytes', async () => {
+    const wsRoot = makeTempDir()
+    const miseDir = makeTempDir()
+    process.env.KALOS_WORKSPACE_ROOT = wsRoot
+    process.env.KALOS_TOOLCHAIN_DIR = miseDir
+
+    const script =
+      `process.stdout.write('x'.repeat(${MAX_RETAINED_STDOUT_CHARS + 100}));` +
+      "process.stdout.write('PR_URL=https://github.com/owner/repo/pull/9\\n');"
+    const executor = new ChildProcessExecutor({
+      spawnCommand: { command: process.execPath, args: ['-e', script] },
+    })
+
+    const { executionId } = await executor.run({ ...SAMPLE_TASK, id: 'TASKBIG' })
+    const result = await executor.wait(executionId)
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.length).toBeLessThanOrEqual(MAX_RETAINED_STDOUT_CHARS)
+    expect(result.stdout).toContain('PR_URL=https://github.com/owner/repo/pull/9')
+    await executor.cleanup(executionId)
   })
 
   test('fails fast before creating workspace or secret file when provider credentials are missing', async () => {

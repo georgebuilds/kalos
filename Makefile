@@ -1,5 +1,13 @@
 .PHONY: up down build logs agent-image typecheck test cleanup deploy logs-prod
 
+# The orchestrator container runs as USER node and needs the host Docker
+# socket's numeric group to access the mounted socket. Override DOCKER_GID
+# explicitly if the socket lives somewhere unusual.
+DOCKER_GID ?= $(shell stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock 2>/dev/null || echo 0)
+DEPLOY_COMPOSE = docker compose --project-directory . --project-name deploy -f deploy/docker-compose.yml $(if $(wildcard deploy/docker-compose.auth.yml),-f deploy/docker-compose.auth.yml,)
+
+export DOCKER_GID
+
 up:
 	docker compose up --build -d
 
@@ -16,10 +24,10 @@ logs:
 	docker compose logs -f orchestrator
 
 deploy:
-	docker compose -f deploy/docker-compose.yml up -d
+	$(DEPLOY_COMPOSE) up -d
 
 logs-prod:
-	docker compose -f deploy/docker-compose.yml logs -f
+	$(DEPLOY_COMPOSE) logs -f
 
 typecheck:
 	npm run typecheck

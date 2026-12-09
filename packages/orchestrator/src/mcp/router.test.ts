@@ -321,6 +321,20 @@ describe('MCP tools and rate limiting', () => {
     expect((await parseMcpResponse(cancelRes)).result.isError).toBeUndefined()
   })
 
+  test('create_task normalizes one trailing .git from the repository name', async () => {
+    const res = await mcpPost({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'create_task',
+        arguments: { repo: 'owner/repo.git', description: 'clone it' },
+      },
+    })
+    expect((await parseMcpResponse(res)).result.isError).toBeUndefined()
+    expect((mockInsertTask.mock.calls[0]![0] as { repo: string }).repo).toBe('owner/repo')
+  })
+
   test('create_task normalizes legacy modelId, accepts provider/model#variant, and rejects malformed IDs', async () => {
     const legacyRes = await mcpPost({
       jsonrpc: '2.0',
