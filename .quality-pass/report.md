@@ -1,9 +1,9 @@
 # Quality pass
 
 <!-- qp:counts -->
-**2 open** · MEDIUM 2 · **11 resolved**
+**1 open** · MEDIUM 1 · **12 resolved**
 
-_Synced 2026-12-09 at c3d8930._
+_Synced 2026-12-09 at cd68641._
 <!-- /qp:counts -->
 
 ## Run run-7b31f496e76c43c7bae623cff7d91a78
@@ -21,8 +21,9 @@ _Synced 2026-12-09 at c3d8930._
 
 ### Reliability & Lifecycle
 - [x] **MEDIUM** [F-008] `packages/orchestrator/src/docker/client.ts` (Line 258): **Docker log polls truncate to the last 1000 lines** - Every `getContainerLogs` sets `tail=1000`, so a verbose task or a final log burst silently drops earlier lines from task logs and failure tails, and can drop the `PR_URL` sentinel if more than 1000 lines are emitted in the final poll; the existing `since`/`until` bounds already limit each poll. Remove the hard-coded tail (or use `tail=all`) and cover the log path builder with a test. [DeepSeek V4.1 Flash]
-- [ ] **MEDIUM** [F-009] `packages/orchestrator/src/mcp/server.ts` (Lines 148-166): **`get_task_logs` has no page limit** - The tool description promises cursor pagination, but `getLogsForTaskSince` returns every row after the cursor, so the first call with `since: 0` can serialize an entire task log into one MCP response and allocate a correspondingly large string while blocking other work. Add a bounded page size and return `nextCursor` so clients can continue; choosing the page size is a product decision because it changes what MCP clients receive today. [DeepSeek V4.1 Flash]
+- [x] **MEDIUM** [F-009] `packages/orchestrator/src/mcp/server.ts` (Lines 150-168): **`get_task_logs` has no page limit** - The tool description promises cursor pagination, but `getLogsForTaskSince` returns every row after the cursor, so the first call with `since: 0` can serialize an entire task log into one MCP response and allocate a correspondingly large string while blocking other work. Add a bounded page size and return `nextCursor` so clients can continue; choosing the page size is a product decision because it changes what MCP clients receive today. [DeepSeek V4.1 Flash]
 - [ ] **MEDIUM** [F-010] `packages/orchestrator/src/routes/tasks.ts` (Lines 41-42): **Unbounded task descriptions can exceed exec environment limits** - Description length is not capped at REST or MCP creation, then the full text is placed in the `TASK_DESCRIPTION` environment string (`child-process.ts` line 78, `docker.ts` line 133); Linux rejects a single environment string over about 128 KiB with E2BIG, so a large issue body queues successfully and then fails during dispatch or container start. Either cap descriptions at creation with a clear 400/MCP error or deliver the prompt through a file or stdin; the limit choice is a product decision. [DeepSeek V4.1 Flash]
+F-010 is deferred by the owner as of 2026-12-09; it remains open and its source is intentionally unchanged in this pass.
 
 ### Performance & Resources
 - [x] **MEDIUM** [F-011] `packages/orchestrator/src/executors/child-process.ts` (Lines 291-292): **Executor memory grows with the full task output** - `ChildExecution.allLines` and `ChildExecution.stdoutText` retain every line and the complete stdout for the task lifetime even after lines are streamed to SQLite, and `DockerExecution.allLines`/`stdout` do the same, so a verbose repository can drive orchestrator memory to the task's entire output size. Bound retained lines and stdout to a tail large enough for `PR_URL` extraction, or apply backpressure to the producer; cover the bound with a unit test. [DeepSeek V4.1 Flash]
@@ -35,3 +36,5 @@ _Synced 2026-12-09 at c3d8930._
 Source review covering all seven lenses; deployment path resolution was verified with `docker compose --project-directory . -f deploy/docker-compose.yml config` in a temporary fixture, and the default read-only audit rules meant no application tests, analyzers, or builds were run.
 
 ## Run run-aa520a4d1317405989656697b5fad550
+
+## Run run-4d098f667c80463dae9f5c9689c6d8a6
