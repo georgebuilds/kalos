@@ -1,22 +1,16 @@
-# kalos
+# Kalos · Archived self-hosted coding agent
 
-> Archived December 11, 2026. The following describes the final implementation.
+> Archived December 11, 2026. The final public tag was v0.2.3. This index describes the archived main branch and links to the release separately.
 
-A self-hosted coding-agent orchestrator. POST a task with a repository and description; kalos clones the repository, runs OpenCode in headless standalone mode (`opencode run --standalone --format json --auto --archived`) inside an isolated execution context, commits the work, and opens a pull request. Optionally reviews pull requests via zero-tool OpenCode and retries failing CI automatically.
+Kalos turned repository tasks into pull requests. Developers submitted a repository and description via REST or MCP. The orchestrator queued each task and dispatched a host process or a non-root Docker container. The agent cloned the repository, ran headless OpenCode on a task branch, and opened a pull request when the run produced commits. The read-only dashboard showed task progress. Optional features reviewed pull requests and retried failed CI.
 
-Kalos ran on a Linux VPS or locally with an operator-supplied provider API key (OpenCode Go, Anthropic, OpenAI, Google, OpenRouter, DeepSeek, and more) or `opencode auth export --standalone` bundle plus a GitHub App. Operators interacted via REST, MCP (Streamable HTTP), or the built-in read-only web dashboard. Two execution modes share the same agent wrapper: a **process** executor (runs the agent as a child Node process on the host with an allowlisted environment excluding host `XDG_*` paths and an ephemeral `0600` per-task secret file) and a **docker** executor (per-task non-root containers with `--cap-drop ALL`, `no-new-privileges`, a configurable memory limit defaulting to 2048 MB, ephemeral `/run/secrets/agent.json` least-privilege secret injection, and a read-only shared toolchain cache).
+## Archive resources
 
-Project runtime versions are resolved per-task via [mise](https://mise.jdx.dev), so test commands honor `.tool-versions`, `.nvmrc`, `.node-version`, `go.mod`, `composer.json`, and `package.json#packageManager`.
-
-## Key resources
-
-- [README](https://github.com/georgebuilds/kalos/blob/main/README.md): overview, PaaS process and VPS Docker deployment paths, environment variables, REST API contract
-- [AGENTS.md](https://github.com/georgebuilds/kalos/blob/main/AGENTS.md): architecture map, conventions, stdout protocol, toolchain resolution, and links to the OKF v0.3 knowledge bundle in `docs/knowledge/`
-- [Knowledge Bundle](https://github.com/georgebuilds/kalos/blob/main/docs/knowledge/index.md): OKF v0.3 documentation covering architecture, security, MCP/REST APIs, and operations
-- [CONTRIBUTING.md](https://github.com/georgebuilds/kalos/blob/main/CONTRIBUTING.md): contribution guidelines, code style, and test policy
-- [Source](https://github.com/georgebuilds/kalos): GitHub repository
-- [Releases](https://github.com/georgebuilds/kalos/releases): GHCR images at `ghcr.io/georgebuilds/kalos-orchestrator` and `ghcr.io/georgebuilds/kalos-agent`
-- [Landing page](https://georgebuilds.github.io/kalos/): project overview
+- [Archive page](https://georgebuilds.github.io/kalos/) — retirement date, original Korbin bird, and workflow overview.
+- [Archived source](https://github.com/georgebuilds/kalos) and [historical workflow](https://github.com/georgebuilds/kalos#how-it-works).
+- [Final tagged release v0.2.3](https://github.com/georgebuilds/kalos/releases/tag/v0.2.3) and [all past releases](https://github.com/georgebuilds/kalos/releases).
+- [README](https://github.com/georgebuilds/kalos/blob/main/README.md), [AGENTS.md](https://github.com/georgebuilds/kalos/blob/main/AGENTS.md), and [knowledge bundle](https://github.com/georgebuilds/kalos/blob/main/docs/knowledge/index.md) — historical configuration, architecture, security, API, and operations.
+- [Contribution guidelines](https://github.com/georgebuilds/kalos/blob/main/CONTRIBUTING.md) — retained for historical reference.
 
 ## Architecture overview
 
@@ -69,7 +63,7 @@ The orchestrator and agent communicate completion over a **stdout protocol**: th
 - **Runtime:** Node 26 everywhere (orchestrator, agent, Dockerfiles, CI); TypeScript runs via `tsx`
 - **HTTP:** Hono on `@hono/node-server`
 - **Database:** `better-sqlite3` (synchronous, WAL mode, `PRAGMA synchronous = NORMAL`, raw SQL)
-- **Agent loop & PR review:** OpenCode (`opencode run --standalone --format json --auto --archived`) using pinned native `opencode` binaries, multi-provider
+- **Agent loop and PR review:** Both ran pinned native OpenCode in headless standalone mode. The build agent ran with `--auto`. The zero-tool reviewer ran with a deny-all permission policy.
 - **GitHub:** `@octokit/rest` + hand-rolled GitHub App JWT (`node:crypto`)
 - **Docker:** hand-rolled Unix-socket client over `node:http`
 - **MCP:** `@modelcontextprotocol/sdk` over stateless Streamable HTTP (`2025-03-26` spec)
