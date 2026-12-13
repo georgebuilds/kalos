@@ -4,10 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 
-    <title>kalos — self-hosted coding agent</title>
+    <title>Kalos · archived self-hosted coding agent</title>
     <meta
       name="description"
-      content="A self-hosted coding agent orchestrator. POST a task; kalos clones the repo, runs OpenCode headless, commits, and opens the PR. Optional PR review and CI auto-fix. By George Fernandez (georgebuilds)."
+      content="Archived December 11, 2026. Kalos was a self-hosted alternative to cloud coding agents that turned repository tasks into GitHub pull requests."
     />
     <meta name="author" content="George Fernandez" />
     <meta name="keywords" content="kalos, coding agent, autonomous agent, self-hosted, OpenCode, multi-provider, agentic systems, AI code review, GitHub App, MCP, Model Context Protocol, georgebuilds, George Fernandez" />
@@ -17,10 +17,10 @@
 
     <!-- Open Graph -->
     <link rel="canonical" href="https://georgebuilds.github.io/kalos/" />
-    <meta property="og:title" content="kalos — self-hosted coding agent" />
+    <meta property="og:title" content="Kalos · archived self-hosted coding agent" />
     <meta
       property="og:description"
-      content="POST a task. kalos clones the repo, runs OpenCode headless, commits, and opens the PR. Bring your own provider key."
+      content="Archived December 11, 2026. Kalos was a self-hosted alternative to cloud coding agents that turned repository tasks into GitHub pull requests."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://georgebuilds.github.io/kalos/" />
@@ -29,17 +29,17 @@
     <meta property="og:image" content="https://georgebuilds.github.io/kalos/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="kalos — self-hosted coding agent" />
+    <meta property="og:image:alt" content="Kalos · archived self-hosted coding agent" />
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="kalos — self-hosted coding agent" />
+    <meta name="twitter:title" content="Kalos · archived self-hosted coding agent" />
     <meta
       name="twitter:description"
-      content="POST a task. kalos clones the repo, runs OpenCode headless, commits, and opens the PR. Bring your own provider key."
+      content="Archived December 11, 2026. Kalos was a self-hosted alternative to cloud coding agents that turned repository tasks into GitHub pull requests."
     />
     <meta name="twitter:image" content="https://georgebuilds.github.io/kalos/og.png" />
-    <meta name="twitter:image:alt" content="kalos — self-hosted coding agent" />
+    <meta name="twitter:image:alt" content="Kalos · archived self-hosted coding agent" />
 
     <!-- rel=me back to the umbrella site (entity verification) -->
     <link rel="me" href="https://georgebuilds.github.io/" />
@@ -55,7 +55,7 @@
         "url": "https://georgebuilds.github.io/kalos/",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS",
-        "description": "Self-hosted coding agent orchestrator. Posts PRs from natural-language tasks via OpenCode; optionally reviews PRs and auto-fixes CI failures.",
+        "description": "Archived December 11, 2026. Kalos was a self-hosted alternative to cloud coding agents that turned repository tasks into GitHub pull requests.",
         "license": "https://opensource.org/licenses/MIT",
         "codeRepository": "https://github.com/georgebuilds/kalos",
         "image": "https://georgebuilds.github.io/kalos/favicon.svg",
@@ -111,8 +111,8 @@
       html,
       body {
         width: 100%;
-        height: 100%;
-        overflow: hidden;
+        min-height: 100%;
+        overflow-x: clip;
         font-family: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
         background: var(--sky-0);
         color: var(--bone);
@@ -211,8 +211,8 @@
         z-index: 3;
         display: flex;
         flex-direction: column;
-        height: 100vh;
-        height: 100dvh;
+        min-height: 100vh;
+        min-height: 100dvh;
         padding: clamp(18px, 3.5vh, 44px) clamp(20px, 4vw, 56px);
         gap: clamp(14px, 2.5vh, 28px);
       }
@@ -319,7 +319,7 @@
         justify-content: center;
         gap: clamp(16px, 2.6vh, 28px);
         text-align: center;
-        padding-bottom: clamp(180px, 38vh, 380px);
+        padding-block: 16px clamp(142px, 22vh, 220px);
       }
 
       .badge {
@@ -389,7 +389,7 @@
       .terminal-bar .label {
         margin-left: 12px;
         font-size: 10.5px;
-        color: var(--soft);
+        color: var(--bone);
         letter-spacing: 0.12em;
         text-transform: uppercase;
       }
@@ -554,7 +554,7 @@
         left: 50%;
         bottom: 0;
         transform: translateX(-50%);
-        height: clamp(190px, 38vh, 380px);
+        height: clamp(132px, 22vh, 210px);
         display: flex;
         align-items: flex-end;
         justify-content: center;
@@ -611,7 +611,6 @@
       @media (max-height: 620px) {
         .center {
           gap: 12px;
-          padding-bottom: clamp(160px, 36vh, 280px);
         }
         .lede {
           font-size: 12.5px;
@@ -620,13 +619,65 @@
           letter-spacing: 0.2em;
         }
       }
-      @media (max-height: 480px) {
-        .lede,
-        .footnote {
-          display: none;
+      .workflow {
+        width: min(840px, 100%);
+      }
+      .workflow figcaption {
+        margin-bottom: 12px;
+        color: var(--bone);
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .workflow ol {
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 24px;
+      }
+      .workflow li {
+        position: relative;
+        padding: 12px;
+        border: 1px solid var(--accent-line);
+        border-radius: 6px;
+        background: var(--sky-1);
+        color: var(--bone);
+        font-size: 13px;
+        line-height: 1.5;
+        text-align: left;
+      }
+      .workflow strong {
+        display: block;
+        margin-bottom: 4px;
+        color: var(--accent);
+      }
+      .flow-arrow {
+        position: absolute;
+        left: 100%;
+        top: 50%;
+        width: 24px;
+        text-align: center;
+        transform: translateY(-50%);
+        color: var(--accent);
+      }
+      @media (max-width: 700px) {
+        .workflow ol {
+          grid-template-columns: 1fr;
+          gap: 20px;
         }
-        .bird-wrap {
-          height: 36vh;
+        .flow-arrow {
+          left: calc(50% - 12px);
+          top: 100%;
+          transform: rotate(90deg);
+        }
+        .terminal {
+          width: 100%;
+        }
+        .cmd {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .top {
+          flex-wrap: wrap;
         }
       }
       @media (max-width: 520px) {
@@ -696,19 +747,27 @@
       </header>
 
       <main class="center">
-        <span class="badge">self-hosted · ai agent · ships prs</span>
+        <p class="badge">Archived <time datetime="2026-12-11">December 11, 2026</time></p>
 
         <p class="lede">
-          give it a task. it clones, codes, and opens the pr.<br />
-          <em
-            >self-hosted<span class="pipe">·</span>powered by opencode<span class="pipe">·</span>runs anywhere.</em
-          >
+          Kalos was a self-hosted alternative to cloud coding agents. Developers gave it a repository
+          and a task, then reviewed the changes in a GitHub pull request.
         </p>
 
-        <div class="terminal" role="region" aria-label="install command">
+        <figure class="workflow">
+          <figcaption>How Kalos turned a task into a pull request</figcaption>
+          <ol role="list">
+            <li><strong>Submit</strong>A developer sent the task via REST or MCP.<span class="flow-arrow" aria-hidden="true">→</span></li>
+            <li><strong>Dispatch</strong>Kalos queued the task and started a host process or Docker container.<span class="flow-arrow" aria-hidden="true">→</span></li>
+            <li><strong>Edit</strong>The agent cloned the repository and ran headless OpenCode on a task branch.<span class="flow-arrow" aria-hidden="true">→</span></li>
+            <li><strong>Open a PR</strong>When the run produced commits, the agent pushed the branch and opened a pull request.</li>
+          </ol>
+        </figure>
+
+        <div class="terminal" role="region" aria-label="Historical install command">
           <div class="terminal-bar">
             <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-            <span class="label">~ install</span>
+            <span class="label">Historical install command</span>
           </div>
           <div class="terminal-body">
             <span class="prompt">$</span>
@@ -722,14 +781,14 @@
         <div class="actions">
           <a
             class="btn btn-primary"
-            href="https://github.com/georgebuilds/kalos#self-hosting"
+            href="https://github.com/georgebuilds/kalos#how-it-works"
             target="_blank"
             rel="noopener"
           >
-            <span class="arrow">↗</span> get started
+            <span class="arrow">↗</span> read the design
           </a>
           <a class="btn" href="https://github.com/georgebuilds/kalos" target="_blank" rel="noopener">
-            <span class="arrow">↗</span> view source
+            <span class="arrow">↗</span> archived source
           </a>
         </div>
 
