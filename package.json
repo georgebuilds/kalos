@@ -22,7 +22,7 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
     "prettier": "^3.0.0",
     "tsx": "^4.23.15",
